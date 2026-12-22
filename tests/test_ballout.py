@@ -163,6 +163,31 @@ def test_vcco_is_respected_when_planning(tmp_path):
     with pytest.raises(PlanError, match="no bank"): plan(d)
 
 
+def test_later_blocks_leave_the_partner_of_a_wide_lane_free(tmp_path):
+    wide = dict(name="tx", kind="ioserdes", dir="tx", lanes=3, factor=10, diff=False, std="LVCMOS25", bank=16)
+    narrow = dict(name="narrow", kind="ioserdes", dir="tx", lanes=8, diff=False, std="LVCMOS25", bank=16)
+    io = dict(name="io", kind="gpio", std="LVCMOS25", banks=[16], signals={"a": 25})
+    d = design_from(tmp_path, [wide, io])
+    p = plan(d)
+    assert check(d, p) == []
+    d = design_from(tmp_path, [narrow, wide])            # the lanes that `keep` holds count too
+    lanes = {port: ball for port, ball in p.items() if port.startswith("tx")}
+    assert check(d, plan(d, keep=lanes)) == []
+
+
+def test_missing_lanes_may_join_any_bank_the_link_already_uses(tmp_path):
+    d = design_from(tmp_path, [RX | dict(clocking="mmcm")])
+    pk = d.package
+    pairs = {b: [(p, pk.partner(p)) for p in pk.io_banks[b] if p.pol == "P" and p.lane is not None] for b in (15, 16)}
+    clock = next(p for p, _ in pairs[16] if p.clock_capable)
+    keep = {"rx_clk_p": clock.ball, "rx_clk_n": pk.partner(clock).ball}
+    for i in range(3):
+        keep |= {f"rx_p[{i}]": pairs[15][i][0].ball, f"rx_n[{i}]": pairs[15][i][1].ball}
+    d.avoid = {p.ball for p in pk.io_banks[15]} - set(keep.values())          # bank 15 is full
+    lane = plan(d, keep=keep)["rx_p[3]"]
+    assert pk.by_ball[lane].bank == 16
+
+
 def test_hp_banks_take_at_most_1v8(tmp_path):
     adc = dict(name="g", kind="gpio", std="LVDS", banks=[44], signals={"a": {"diff": True, "dir": "in"}})
     d = design_from(tmp_path, [adc], part=KU, vcco={44: 3.3})

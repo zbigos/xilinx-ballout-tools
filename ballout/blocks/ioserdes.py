@@ -38,14 +38,14 @@ class IoSerdes(Block):
             out = diff(f"{self.name}_clk", **kw, **clk) if o["clock"] else []
             return out + [s for i in range(o["lanes"]) for s in diff(f"{self.name}[{i}]", role="data", **kw)]
         out = [Signal(f"{self.name}_clk", **kw, **clk)] if o["clock"] else []
-        return out + [Signal(f"{self.name}[{i}]", role="data", **kw) for i in range(o["lanes"])]
+        return out + [Signal(f"{self.name}[{i}]", role="data", needs_partner=self.wide, **kw) for i in range(o["lanes"])]
 
     # --------------------------------------------------------------- planning
     def place(self, board):
         todo = [s for s in self.signals() if s.port not in board.ball_of]
         if not todo: return
         locked = {board.pin(s.port).bank for s in self.signals() if board.pin(s.port)}
-        banks = [self.opt["bank"]] if self.opt["bank"] else sorted(locked)[:1] or list(self.package.io_banks)
+        banks = [self.opt["bank"]] if self.opt["bank"] else sorted(locked) or list(self.package.io_banks)
         plans = [pl for b in banks if (pl := self._fit(board, b, todo))]
         if not plans:
             raise PlanError(f"{self.name}: no bank ({', '.join(map(str, banks))}) has {len(todo)} free "

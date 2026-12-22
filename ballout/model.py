@@ -21,6 +21,7 @@ class Signal:
     group: str | None = None     # drawn as one region, e.g. "byte 0"
     clock: bool = False          # must sit on a clock-capable pin
     diff_term: bool = False
+    needs_partner: bool = False  # uses the logic behind the pair's other ball, which must stay empty
 
     def __post_init__(self):
         if self.dir not in ("in", "out", "inout"):
@@ -71,12 +72,15 @@ class Board:
     def __init__(self, design):
         self.design, self.package = design, design.package
         self.ball_of, self.signal_at = {}, {}
+        self.reserved = set()        # empty balls that a placed signal needs to stay empty
         self.vcco = dict(design.vcco)
 
     def place(self, signal, pin):
         if pin.ball in self.signal_at:
             raise PlanError(f"{pin.ball} is needed by both {self.signal_at[pin.ball].port} and {signal.port}")
         self.ball_of[signal.port], self.signal_at[pin.ball] = pin.ball, signal
+        if signal.needs_partner and (partner := self.package.partner(pin)):
+            self.reserved.add(partner.ball)
         if signal.std and pin.is_io:
             need = iostd.required_vcco(signal.std, signal.dir, signal.diff_term)
             if need is not None: self.vcco.setdefault(pin.bank, need)
@@ -85,6 +89,7 @@ class Board:
         """Free for the planner to hand out (VREF, VRN/VRP and configuration pins are kept back)."""
         d = self.design
         return (pin.is_io and pin.ball not in self.signal_at and pin.ball not in d.avoid
+                and pin.ball not in self.reserved
                 and not pin.is_vr and not (pin.is_vref and pin.bank not in d.internal_vref)
                 and (d.use_config_pins or not pin.is_config))
 
