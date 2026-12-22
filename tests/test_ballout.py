@@ -254,6 +254,8 @@ def test_readme_spec_does_what_it_says(tmp_path):
     assert check(d, p) == []
     assert p["clk100"] == "W19" and p["cam_n[0]"] == "A20" and p["pcie_txp[0]"] == "D7" and p["pcie_refclk_p"] == "F10"
     assert not {"N13", "N14"} & set(p.values())
+    main(["plan", str(path), "-o", str(tmp_path / "o")])
+    assert (tmp_path / "o/report.md").read_text() == (ROOT / "docs/readme_report.md").read_text()
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)

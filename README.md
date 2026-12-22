@@ -39,6 +39,7 @@ You say what the board needs, not which ball each signal goes to. Leave somethin
 add a line and it works around you.
 
 ```yaml
+title: Camera to PCIe bridge on an XC7A100T
 part: xc7a100tfgg484
 vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}   # supplies the board already fixes
 avoid: [N13, N14]                            # balls nothing may touch
@@ -89,6 +90,11 @@ blocks:
 which gives:
 
 ![Ball map planned from the spec above](docs/img/readme_spec.png)
+
+and a `report.md` with the bank budget and a table for every interface
+([the whole report](docs/readme_report.md)):
+
+![Top of the report for the spec above](docs/img/readme_report.png)
 
 **Where things go**, from loose to tight:
 
