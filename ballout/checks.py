@@ -32,7 +32,8 @@ def check(design, pinout):
             if not p.is_io: add("error", "NOT_AN_IO", f"{port} is on {ball} ({p.func}), which is not a user I/O", [port])
             else: banks[p.bank].append((s, p))
     for bank, uses in banks.items(): _check_bank(design, bank, uses, add)
-    _check_pairs_and_clocks(design, board, banks, add)
+    _check_pairs(board, add)
+    _check_clocks(banks, add)
     for block in design.blocks: out += block.check(board)
     return sorted(out, key=lambda f: (f.level != "error", f.rule, f.message))
 
@@ -41,16 +42,16 @@ def _check_bank(design, bank, uses, add):
     kind = design.package.bank_type(bank)
     needs = defaultdict(list)
     for s, p in uses:
-        std = iostd.get(s.std)
-        if kind not in std.banks:
-            add("error", "STD_BANK_TYPE", f"{s.port}: {s.std} is not available in bank {bank} ({kind})", [s.port])
-        if s.std == "LVDS_25" and kind == "HD" and s.dir != "in":
-            add("error", "STD_BANK_TYPE", f"{s.port}: HD banks receive LVDS_25 but cannot drive it", [s.port])
+        if not iostd.supported(s.std, kind, s.dir):
+            add("error", "STD_BANK_TYPE", f"{s.port}: {s.std} ({s.dir}) is not available in bank {bank} ({kind})", [s.port])
         volts = iostd.required_vcco(s.std, s.dir, s.diff_term)
         if volts is not None: needs[volts].append(s.port)
         if p.is_config:
             add("warning", "CONFIG_PIN", f"{s.port} is on {p.ball} ({p.func}), which configuration may drive or sample", [s.port])
     board_v = design.vcco.get(bank)
+    if board_v is not None and board_v > iostd.MAX_VCCO[kind]:
+        add("error", "VCCO", f"bank {bank} is supplied with {board_v} V, but {kind} banks take at most {iostd.MAX_VCCO[kind]} V",
+            [s.port for s, _ in uses])
     for volts, ports in needs.items():
         if board_v is not None and volts != board_v:
             add("error", "VCCO", f"bank {bank} is supplied with {board_v} V but {len(ports)} port(s) need {volts} V", ports)
@@ -64,16 +65,23 @@ def _check_bank(design, bank, uses, add):
         add("error", "VREF_USED", f"bank {bank} has {reads[0].std} inputs, so its VREF balls must stay free (or list it in internal_vref)", taken)
 
 
-def _check_pairs_and_clocks(design, board, banks, add):
+def _check_pairs(board, add):
+    for port, ball in board.ball_of.items():
+        s, pin = board.signal_at[ball], board.pin(port)
+        if not s.pol or not (pin.is_io or pin.is_gt):
+            continue
+        if pin.is_io and pin.pol != s.pol:
+            add("error", "DIFF_POLARITY", f"{port} is on {ball} ({pin.func}), not a {s.pol} ball", [port])
+        mate, partner = board.pin(s.mate), board.package.partner(pin)
+        if s.pol == "P" and mate and mate != partner:
+            add("error", "DIFF_PAIR", f"{port}/{s.mate} are on {ball}/{mate.ball}, which are not a P/N pair", [port, s.mate])
+
+
+def _check_clocks(banks, add):
     for uses in banks.values():
         for s, p in uses:
-            if s.pol:
-                if p.pol != s.pol:
-                    add("error", "DIFF_POLARITY", f"{s.port} is on {p.ball} ({p.func}), not a {s.pol} ball", [s.port])
-                mate, partner = board.ball_of.get(s.mate), design.package.partner(p)
-                if s.pol == "P" and mate and (not partner or partner.ball != mate):
-                    add("error", "DIFF_PAIR", f"{s.port}/{s.mate} are on {p.ball}/{mate}, which are not a P/N pair", [s.port, s.mate])
             if s.clock and not p.clock_capable:
                 add("error", "CLOCK_PIN", f"{s.port} is on {p.ball} ({p.func}), which is not clock-capable", [s.port])
             elif s.clock and not s.pol and p.pol != "P":
-                add("error", "CLOCK_N_SIDE", f"{s.port} is single-ended, so it must use the P ball of a clock-capable pair, not {p.ball}", [s.port])
+                add("error", "CLOCK_N_SIDE", f"{s.port} is single-ended, so it must use the P ball of a clock-capable pair, "
+                    f"not {p.ball}", [s.port])

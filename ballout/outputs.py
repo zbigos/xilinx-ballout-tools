@@ -65,7 +65,7 @@ def write_xdc(design, board, path):
             if s.diff_term: props.append("DIFF_TERM TRUE" if design.package.family == "7series" else "DIFF_TERM_ADV TERM_100")
             lines.append(f"set_property -dict {{{' '.join(props)}}} [get_ports {{{s.port}}}]")
             if s.std and iostd.get(s.std).vref and s.dir != "out":
-                vref[board.package.by_ball[ball].bank] = iostd.get(s.std).vcco / 2
+                vref[board.package.by_ball[ball].bank] = iostd.get(s.std).vref
     used = sorted(design.internal_vref & set(vref))
     if used: lines.append("")
     lines += [f"set_property INTERNAL_VREF {vref[b]:g} [get_iobanks {b}]" for b in used]

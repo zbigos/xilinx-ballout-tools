@@ -100,8 +100,12 @@ class Package:
 
     @property
     def family(self):
-        if self.name.startswith("xc7"): return "7series"
-        return "ultrascale+" if re.match(r"xc(zu|[kva]u\d+p)", self.name) else "ultrascale"
+        """The grade letter is C (commercial), A (automotive) or Q (defence)."""
+        if re.match(r"x[caq]7", self.name):
+            return "7series"
+        if re.match(r"x[caq](zu|[kva]u\d+p)", self.name):
+            return "ultrascale+"
+        return "ultrascale"
 
     @cached_property
     def io_banks(self):

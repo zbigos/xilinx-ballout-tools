@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from ballout import spec
 from ballout.checks import check
 from ballout.cli import main
 from ballout.model import PlanError
+from ballout.package import Package
 from ballout.planner import plan
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,6 +121,12 @@ def test_gt_rules(tmp_path):
     assert "GT_REFCLK_PIN" in rules(d, p | {"gt_refclk_p": p["gt_refclk_n"], "gt_refclk_n": p["gt_refclk_p"]})
 
 
+def test_gt_refclk_halves_must_be_one_pair(tmp_path):
+    d = design_from(tmp_path, [dict(name="gt", kind="gt", lanes=4, quad=224, refclk="224.0")], part=KU)
+    other = d.package.gt[224]["refclk"][1]["n"].ball
+    assert "DIFF_PAIR" in rules(d, plan(d) | {"gt_refclk_n": other})
+
+
 def test_gt_shared_refclk_and_lane_order(tmp_path):
     d = design_from(tmp_path, [dict(name="a", kind="gt", lanes=2, channels=["216.3", "216.2"], refclk="216.1"),
                                dict(name="b", kind="gt", lanes=2, share_refclk="a")])
@@ -153,6 +161,42 @@ def test_vcco_is_respected_when_planning(tmp_path):
     assert d.package.by_ball[plan(d)["rx_clk_p"]].bank == 16
     d = design_from(tmp_path, [RX | dict(diff_term=True)], vcco={b: 3.3 for b in (13, 14, 15, 16, 34, 35)})
     with pytest.raises(PlanError, match="no bank"): plan(d)
+
+
+def test_hp_banks_take_at_most_1v8(tmp_path):
+    adc = dict(name="g", kind="gpio", std="LVDS", banks=[44], signals={"a": {"diff": True, "dir": "in"}})
+    d = design_from(tmp_path, [adc], part=KU, vcco={44: 3.3})
+    assert "VCCO" in rules(d, plan(d))
+    d = design_from(tmp_path, [adc], part=KU, vcco={44: 1.8})
+    assert check(d, plan(d)) == []
+
+
+def test_planner_keeps_lvds_outputs_off_hd_banks(tmp_path):
+    source = (ROOT / f"parts/{KU}pkg.txt").read_text()
+    hd_part = tmp_path / "xcku5pffva1156pkg.txt"
+    hd_part.write_text(re.sub(r"(?m)^(\S+ +IO_\S+_64 .*) HR ", r"\1 HD ", source).replace(KU, "xcku5pffva1156"))
+    out = dict(name="g", kind="gpio", std="LVDS_25", banks=[64], signals={"a": {"diff": True, "dir": "out"}})
+    d = design_from(tmp_path, [out], part=str(hd_part))
+    assert d.package.bank_type(64) == "HD"
+    with pytest.raises(PlanError, match="no free LVDS_25 pair"):
+        plan(d)
+
+
+@pytest.mark.parametrize("name, family", [
+    ("xc7a100tfgg484", "7series"), ("xa7a100tfgg484", "7series"), ("xq7k325trf900", "7series"),
+    ("xcku035ffva1156", "ultrascale"), ("xqku5pffrb676", "ultrascale+"), ("xazu3egsfva625", "ultrascale+"),
+])
+def test_family_covers_automotive_and_defence_grades(name, family):
+    assert Package(name, [("A1", "GND", None, "NA")]).family == family
+
+
+def test_internal_vref_voltage_follows_the_standard(tmp_path):
+    from ballout.outputs import to_board, write_xdc
+    for block, part, volts in ((DDR3, "xc7a100tfgg484", "0.675"), (DDR4 | dict(width=16), KU, "0.84")):
+        d = design_from(tmp_path, [block], part=part)
+        d.internal_vref = set(d.package.io_banks)
+        write_xdc(d, to_board(d, plan(d)), tmp_path / "pins.xdc")
+        assert set(re.findall(r"INTERNAL_VREF (\S+)", (tmp_path / "pins.xdc").read_text())) == {volts}
 
 
 def test_keep_moves_nothing(tmp_path):
@@ -206,6 +250,10 @@ def test_a_locked_address_ball_fixes_the_address_bank(tmp_path):
     (RX | dict(factor=5), "factor 5"),
     (dict(name="g", kind="gpio", signals={"a": 1}), "set std"),
     (dict(name="x", kind="usb"), "block kind"),
+    (dict(name="g", kind="gpio", std="LVDS_25", signals={"a": 1}), "differential standard; set diff: true"),
+    (dict(name="g", kind="gpio", std="LVCMOS33", signals={"a": {"diff": True}}), "single-ended standard; set diff: false"),
+    (RX | dict(diff=False), "differential standard"),
+    (dict(name="g", kind="gpio", std="LVCMOS33", signals={"a": {"dir": "input"}}), "dir must be in, out or inout"),
     ("gpio", "expected a mapping"),
     (RX | dict(lanes=0), "lanes must be a whole number"),
     (RX | dict(lanes="4"), "lanes must be a whole number"),

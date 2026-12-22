@@ -22,6 +22,13 @@ class Signal:
     clock: bool = False          # must sit on a clock-capable pin
     diff_term: bool = False
 
+    def __post_init__(self):
+        if self.dir not in ("in", "out", "inout"):
+            raise ValueError(f"{self.port}: dir must be in, out or inout, not {self.dir!r}")
+        if self.std and iostd.get(self.std).diff != bool(self.pol):
+            kind, setting = ("single-ended", "false") if self.pol else ("differential", "true")
+            raise ValueError(f"{self.port}: {self.std} is a {kind} standard; set diff: {setting} or change std")
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -83,9 +90,10 @@ class Board:
 
     def accepts(self, bank, signal):
         """Bank type and supply suit this signal."""
-        std = iostd.get(signal.std)
+        if not iostd.supported(signal.std, self.package.bank_type(bank), signal.dir):
+            return False
         need = iostd.required_vcco(signal.std, signal.dir, signal.diff_term)
-        return self.package.bank_type(bank) in std.banks and (need is None or self.vcco.get(bank, need) == need)
+        return need is None or self.vcco.get(bank, need) == need
 
     def pin(self, port):
         return self.package.by_ball.get(self.ball_of.get(port))
