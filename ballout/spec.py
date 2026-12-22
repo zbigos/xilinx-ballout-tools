@@ -1,4 +1,5 @@
 """Load a design spec (YAML). docs/spec.md describes every key."""
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -26,24 +27,94 @@ def find_package(part):
 
 def load(path):
     path = Path(path)
-    raw = yaml.safe_load(path.read_text())
-    if not isinstance(raw, dict): raise ValueError(f"{path}: expected a mapping at the top level")
-    if unknown := set(raw) - KEYS: raise ValueError(f"{path}: unknown key(s) {sorted(unknown)}; allowed: {sorted(KEYS)}")
-    if "package_file" in raw: package = Package.load(path.parent / raw["package_file"])
-    elif "part" in raw: package = find_package(raw["part"])
-    else: raise ValueError(f"{path}: set part or package_file")
+    raw = _read(path)
+    package = _package(path, raw)
+    blocks = _blocks(raw, package)
+    return Design(
+        package,
+        blocks,
+        vcco=_vcco(raw, package),
+        internal_vref=_internal_vref(raw, package),
+        avoid={package.ball_name(ball, "avoid") for ball in _section(raw, "avoid", list)},
+        locks=_locks(raw, package, blocks),
+        use_config_pins=bool(raw.get("use_config_pins")),
+        title=str(raw.get("title", "")),
+    )
+
+
+def _read(path):
+    try:
+        raw = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path} is not valid YAML: {e}") from e
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: expected a mapping at the top level")
+    if unknown := set(raw) - KEYS:
+        raise ValueError(f"{path}: unknown key(s) {sorted(unknown, key=str)}; allowed: {sorted(KEYS)}")
+    return raw
+
+
+def _section(raw, key, kind):
+    """An optional top-level list or mapping; empty if it is not there."""
+    value = raw.get(key)
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        raise ValueError(f"{key}: expected a {'list' if kind is list else 'mapping'}, not {value!r}")
+    return value
+
+
+def _package(path, raw):
+    if "package_file" in raw:
+        return Package.load(path.parent / raw["package_file"])
+    if "part" in raw:
+        return find_package(raw["part"])
+    raise ValueError(f"{path}: set part or package_file")
+
+
+def _blocks(raw, package):
     blocks = []
-    for b in raw.get("blocks") or []:
-        if b.get("kind") not in KINDS: raise ValueError(f"block kind {b.get('kind')!r}: use one of {sorted(KINDS)}")
-        blocks.append(KINDS[b["kind"]](b, package))
-    names = [b.name for b in blocks]
-    if dup := {n for n in names if names.count(n) > 1}: raise ValueError(f"block name(s) used twice: {sorted(dup)}")
+    for options in _section(raw, "blocks", list):
+        if not isinstance(options, dict):
+            raise ValueError(f"blocks: expected a mapping with name and kind, not {options!r}")
+        kind = options.get("kind")
+        if kind not in KINDS:
+            raise ValueError(f"block kind {kind!r}: use one of {sorted(KINDS)}")
+        blocks.append(KINDS[kind](options, package))
+    if twice := _repeated(b.name for b in blocks):
+        raise ValueError(f"block name(s) used twice: {twice}")
+    if twice := _repeated(s.port for b in blocks for s in b.signals()):
+        raise ValueError(f"port(s) defined twice: {twice}")
+    names = {b.name for b in blocks}
     for b in blocks:
         if (owner := b.opt.get("share_refclk")) and owner not in names:
             raise ValueError(f"{b.name}: share_refclk names an unknown block {owner!r}")
-    ports = [s.port for b in blocks for s in b.signals()]
-    if dup := {p for p in ports if ports.count(p) > 1}: raise ValueError(f"port(s) defined twice: {sorted(dup)}")
-    vcco = {int(b): float(v) for b, v in (raw.get("vcco") or {}).items()}
-    if bad := set(vcco) - set(package.io_banks): raise ValueError(f"vcco: no I/O bank {sorted(bad)} on {package.name}")
-    return Design(package, blocks, vcco, set(raw.get("internal_vref") or []), set(raw.get("avoid") or []),
-                  dict(raw.get("pins") or {}), bool(raw.get("use_config_pins")), raw.get("title", ""))
+    return blocks
+
+
+def _repeated(names):
+    return sorted(name for name, n in Counter(names).items() if n > 1)
+
+
+def _vcco(raw, package):
+    vcco = {int(bank): float(volts) for bank, volts in _section(raw, "vcco", dict).items()}
+    if bad := set(vcco) - set(package.io_banks):
+        raise ValueError(f"vcco: no I/O bank {sorted(bad)} on {package.name}")
+    return vcco
+
+
+def _internal_vref(raw, package):
+    banks = set(_section(raw, "internal_vref", list))
+    if bad := banks - set(package.io_banks):
+        raise ValueError(f"internal_vref: no I/O bank {sorted(bad, key=str)} on {package.name}")
+    return banks
+
+
+def _locks(raw, package, blocks):
+    ports = {s.port for b in blocks for s in b.signals()}
+    locks = {}
+    for port, ball in _section(raw, "pins", dict).items():
+        if port not in ports:
+            raise ValueError(f"pins: {port} is not a port of any block")
+        locks[port] = package.ball_name(ball, f"pins: {port}")
+    return locks

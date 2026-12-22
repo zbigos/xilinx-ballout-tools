@@ -91,6 +91,18 @@ class Board:
         return self.package.by_ball.get(self.ball_of.get(port))
 
 
+REQUIRED = object()              # marks an option without a default
+
+# What the shared option names must hold, whichever block they appear in.
+COUNT_OPTIONS = ("lanes", "width", "addr_bits", "bg_bits", "factor", "bank", "addr_bank", "quad")
+LIST_OPTIONS = ("banks", "addr_lanes", "byte_lanes", "addr_near", "channels")
+
+
+def is_count(value):
+    """A whole number above zero. YAML's `true` is not one."""
+    return type(value) is int and value > 0
+
+
 class Block:
     """One interface. Subclasses list their signals, place them, and check a finished pinout.
 
@@ -108,15 +120,27 @@ class Block:
         self.opt = allowed | opts
         if missing := [k for k, v in self.opt.items() if v is REQUIRED]:
             raise ValueError(f"{self.kind} block {opts.get('name', '?')!r}: missing option(s) {missing}")
+        self.name = self.opt["name"]
+        self.package = package
+        self._check_option_values()
+
+    def _check_option_values(self):
+        for key, value in self.opt.items():
+            if value is None:
+                continue
+            if key in COUNT_OPTIONS and not is_count(value):
+                raise ValueError(f"{self.name}: {key} must be a whole number above 0, not {value!r}")
+            if key in LIST_OPTIONS and not isinstance(value, list):
+                raise ValueError(f"{self.name}: {key} must be a list, e.g. [{value}]")
         if self.opt["edge"] not in (None, *EDGES):
-            raise ValueError(f"{self.opt['name']}: edge must be one of {EDGES}")
-        self.name, self.package = self.opt["name"], package
+            raise ValueError(f"{self.name}: edge must be one of {EDGES}")
+        if self.opt["near"]:
+            self.opt["near"] = self.package.ball_name(self.opt["near"], f"{self.name}: near")
 
     def cost(self, pin):
         """Lower is better: distance to `near`, else depth from `edge`, else depth from the closest edge."""
         if near := self.opt["near"]:
-            target = self.package.by_ball.get(near)
-            if not target: raise ValueError(f"{self.name}: near: {near} is not a ball of this package")
+            target = self.package.by_ball[near]
             return ((pin.col - target.col) ** 2 + (pin.row - target.row) ** 2) ** 0.5
         edges = [self.opt["edge"]] if self.opt["edge"] else EDGES
         return min(pin.depth(e, self.package) for e in edges)
@@ -134,9 +158,6 @@ class Block:
     def _finding(self, level, rule, message, ports, board):
         balls = tuple(board.ball_of[p] for p in ports if p in board.ball_of) if board else ()
         return Finding(level, rule, f"{self.name}: {message}", tuple(ports), balls)
-
-
-REQUIRED = object()
 
 
 def free_pairs(board, bank, signals):

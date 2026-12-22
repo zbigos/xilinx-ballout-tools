@@ -123,6 +123,13 @@ class Package:
         """The other half of a differential pair, or None (IO_0, IO_25, N12...)."""
         return self._partners.get(pin.ball)
 
+    def ball_name(self, text, where):
+        """The ball as this package spells it. `where` starts the error message."""
+        ball = str(text).upper()
+        if ball not in self.by_ball:
+            raise ValueError(f"{where}: {self.name} has no ball {text}")
+        return ball
+
     def lane(self, bank, lane):
         return [p for p in self.io_banks.get(bank, []) if p.lane == lane]
 

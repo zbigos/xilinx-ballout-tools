@@ -12,7 +12,8 @@ def natural(text): return [int(t) if t.isdigit() else t for t in re.split(r"(\d+
 
 def read_pinout(path):
     """{port: ball} from a pinout.csv. Only the port and ball columns matter, so it can be edited by hand."""
-    with open(path, newline="") as f: rows = list(csv.DictReader(f))
+    with open(path, newline="", encoding="utf-8-sig") as f:      # Excel writes a byte order mark
+        rows = list(csv.DictReader(f, restval=""))
     if not rows or not {"port", "ball"} <= set(rows[0]): raise ValueError(f"{path}: needs the columns port and ball")
     ports = [r["port"].strip() for r in rows]
     if dup := {p for p in ports if ports.count(p) > 1}: raise ValueError(f"{path}: port(s) listed twice: {sorted(dup)}")

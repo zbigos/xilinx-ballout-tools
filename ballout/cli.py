@@ -28,6 +28,8 @@ def _design(target):
 
 
 def _board(args, design):
+    if args.pinout and not design.blocks:
+        raise ValueError("--pinout needs a spec file: a part name alone does not say what the ports are")
     return outputs.to_board(design, outputs.read_pinout(args.pinout)) if args.pinout else Board(design)
 
 
@@ -48,13 +50,14 @@ def cmd_banks(args):
 def cmd_pins(args):
     design = _design(args.target)
     board, pk = _board(args, design), design.package
+    wanted = {pk.ball_name(b, "--ball") for b in args.ball or []}
     rows = []
     for p in pk.pins:
         if args.bank is not None and p.bank != args.bank: continue
         if args.lane is not None and p.lane != args.lane: continue
         if args.clock and not p.clock_capable: continue
         if args.free and not board.usable(p): continue
-        if args.ball and p.ball not in args.ball: continue
+        if wanted and p.ball not in wanted: continue
         s, mate = board.signal_at.get(p.ball), pk.partner(p)
         rows.append(dict(ball=p.ball, function=p.func, bank=p.bank, type=p.io_type, lane=p.lane,
                          partner=mate.ball if mate else None, clock=p.clock_capable, port=s.port if s else None))

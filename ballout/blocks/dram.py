@@ -53,6 +53,8 @@ class Dram(Block):
         self.prefix = o["prefix"] if o["prefix"] is not None else f"{self.name}_"
         if o["byte_lanes"] and len(o["byte_lanes"]) != self.nbytes:
             raise ValueError(f"{self.name}: byte_lanes needs {self.nbytes} entries")
+        if o["addr_near"] and len(o["addr_near"]) != 2:
+            raise ValueError(f"{self.name}: addr_near must be [column, row]")
 
     # ---------------------------------------------------------------- signals
     def _ends(self): return ("dqs_t", "dqs_c", "ck_t", "ck_c") if self.ddr4 else ("dqs_p", "dqs_n", "ck_p", "ck_n")

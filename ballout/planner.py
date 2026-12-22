@@ -9,7 +9,6 @@ def plan(design, keep=None):
     board = Board(design)
     kept = {p: b for p, b in (keep or {}).items() if p in signals}
     for port, ball in (kept | design.locks).items():
-        if port not in signals: raise PlanError(f"pins: {port} is not a port of any block")
         if ball not in design.package.by_ball: raise PlanError(f"pins: {design.package.name} has no ball {ball}")
         board.place(signals[port], design.package.by_ball[ball])
     # half of a differential pair fixes the other half

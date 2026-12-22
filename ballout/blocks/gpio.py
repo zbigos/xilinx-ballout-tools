@@ -1,5 +1,5 @@
 """Everything else: LEDs, UARTs, resets, oscillators, SPI, headers."""
-from ..model import REQUIRED, Block, PlanError, Signal, diff, free_pairs, pairs_of
+from ..model import REQUIRED, Block, PlanError, Signal, diff, free_pairs, is_count, pairs_of
 
 SIGNAL_OPTIONS = {"count", "dir", "std", "clock", "diff", "diff_term"}
 
@@ -11,8 +11,15 @@ class Gpio(Block):
     def __init__(self, opts, package):
         super().__init__(opts, package)
         self._signals = []
+        if not isinstance(self.opt["signals"], dict):
+            raise ValueError(f"{self.name}: signals must map port names to options, e.g. {{led: 4}}")
         for name, o in self.opt["signals"].items():
-            o = {"count": o} if isinstance(o, int) else dict(o or {})
+            if o is None:
+                o = {}
+            if not isinstance(o, dict):
+                o = {"count": o}
+            if "count" in o and not is_count(o["count"]):
+                raise ValueError(f"{self.name}.{name}: count must be a whole number above 0, not {o['count']!r}")
             if bad := set(o) - SIGNAL_OPTIONS:
                 raise ValueError(f"{self.name}.{name}: unknown option(s) {sorted(bad)}; allowed: {sorted(SIGNAL_OPTIONS)}")
             std = o.get("std", self.opt["std"])

@@ -206,9 +206,58 @@ def test_a_locked_address_ball_fixes_the_address_bank(tmp_path):
     (RX | dict(factor=5), "factor 5"),
     (dict(name="g", kind="gpio", signals={"a": 1}), "set std"),
     (dict(name="x", kind="usb"), "block kind"),
+    ("gpio", "expected a mapping"),
+    (RX | dict(lanes=0), "lanes must be a whole number"),
+    (RX | dict(lanes="4"), "lanes must be a whole number"),
+    (dict(name="g", kind="gt", lanes=-1), "lanes must be a whole number"),
+    (DDR3 | dict(width="x16"), "width must be a whole number"),
+    (DDR3 | dict(banks=35), "banks must be a list"),
+    (DDR3 | dict(addr_near=[5]), "addr_near must be"),
+    (RX | dict(near="ZZ9"), "near: .* no ball ZZ9"),
+    (dict(name="g", kind="gpio", std="LVCMOS33", signals=["led"]), "signals must map"),
+    (dict(name="g", kind="gpio", std="LVCMOS33", signals={"led": "out"}), "count must be"),
 ])
 def test_bad_specs_say_what_is_wrong(tmp_path, block, message):
     with pytest.raises(ValueError, match=message): design_from(tmp_path, [block])
+
+
+@pytest.mark.parametrize("top, message", [
+    (dict(avoid="A1"), "avoid: expected a list"),
+    (dict(avoid=["ZZ9"]), "avoid: .* no ball ZZ9"),
+    (dict(internal_vref=34), "internal_vref: expected a list"),
+    (dict(internal_vref=[99]), "no I/O bank"),
+    (dict(vcco=[3.3]), "vcco: expected a mapping"),
+    (dict(pins={"typo": "F13"}), "typo is not a port"),
+    (dict(pins={"rx_p[0]": "ZZ9"}), "no ball ZZ9"),
+])
+def test_bad_top_level_keys_say_what_is_wrong(tmp_path, top, message):
+    with pytest.raises(ValueError, match=message):
+        design_from(tmp_path, [RX], **top)
+
+
+def test_ball_names_may_be_lower_case(tmp_path):
+    d = design_from(tmp_path, [RX | dict(near="k21")], avoid=["f13"], pins={"rx_p[0]": "k21"})
+    assert d.avoid == {"F13"} and d.locks == {"rx_p[0]": "K21"} and d.blocks[0].opt["near"] == "K21"
+
+
+def test_pinout_files_edited_elsewhere(tmp_path):
+    from ballout.outputs import read_pinout
+    path = tmp_path / "pinout.csv"
+    path.write_text("\ufeffport,ball\na,f13\nb\n", encoding="utf-8")       # Excel's byte order mark, a short row
+    assert read_pinout(path) == {"a": "F13"}
+
+
+def test_cli_reports_bad_input_with_exit_code_2(tmp_path, capsys):
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("part: [x\n")
+    assert main(["plan", str(broken), "--json"]) == 2
+    assert "not valid YAML" in json.loads(capsys.readouterr().out)["error"]
+    golden = str(ROOT / "tests/golden_a7_ddr3.csv")
+    assert main(["banks", "xc7a100tfgg484", "--pinout", golden]) == 2      # a bare part has no ports to match
+    assert main(["pins", "xc7a100tfgg484", "--ball", "ZZ9"]) == 2
+    capsys.readouterr()
+    assert main(["pins", "xc7a100tfgg484", "--ball", "f13", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["ball"] == "F13"
 
 
 def test_cli_round_trip(tmp_path, capsys):
