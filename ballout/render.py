@@ -5,6 +5,7 @@ from collections import defaultdict
 PALETTE = ["#1c7ed6", "#2f9e44", "#7048e8", "#d6336c", "#0c8599", "#a16207", "#4dabf7", "#74b816", "#c2255c", "#495057",
            "#e67700", "#087f5b", "#862e9c", "#845ef7"]
 ADDR, SYSCLK, CONFIG, GT, POWER = "#e8590c", "#212529", "#ae3ec9", "#9c36b5", "#f08c00"
+LEGEND_COLOURS = 3
 MARKER = {"dq": "o", "dqs": "D", "dm": "s", "addr": "^", "ck": "*", "sysclk": "*", "clock": "*", "refclk": "*",
           "gt": "h", "data": "o", "gpio": "p", "config": "P", "strap": "P"}
 LABEL = {"dq": "DQ", "dqs": "DQS", "dm": "DM", "addr": "address/command", "ck": "DRAM CK (out)", "sysclk": "DRAM system clock (in)",
@@ -65,6 +66,7 @@ def draw(design, board, path, pairs=True):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.colors import to_rgba
+    from matplotlib.legend_handler import HandlerTuple
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch, Polygon
 
@@ -75,7 +77,8 @@ def draw(design, board, path, pairs=True):
 
     def dot(p, key, label, **kw):
         ax.scatter(p.col, p.row, **kw)
-        seen.setdefault(key, (label, kw))
+        looks = seen.setdefault(key, (label, []))[1]       # one entry per colour the marker appears in
+        if kw not in looks: looks.append(kw)
 
     for p in pk.pins:
         s = board.signal_at.get(p.ball)
@@ -122,16 +125,26 @@ def draw(design, board, path, pairs=True):
     ax.grid(alpha=0.15)
     ax.set_title(f"{design.title or pk.name}\n{pk.name}, top view", fontsize=11, pad=10)
     order = [*MARKER, "vref", "io", "gtfree", "pwr", "gnd", "other"]
-    handles = []
+    # shape = kind of signal, colour = group: show each kind in (up to LEGEND_COLOURS of) the colours it has on this map
+    handles, labels = [], []
     for key in sorted(seen, key=order.index):
-        label, kw = seen[key]
-        face = kw.get("facecolors") or ("#868e96" if key in MARKER else kw["c"])
-        handles.append(Line2D([], [], ls="", marker=kw.get("marker", "o"), markersize=min(kw["s"], 110) ** 0.5, label=label,
-                              markerfacecolor=face, markeredgecolor=kw.get("edgecolors", face)))
-    if drawn: handles.append(Patch(fc=to_rgba("#868e96", 0.38), ec="#868e96", lw=1.6, label="differential pair"))
-    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.03), ncol=6, frameon=False, fontsize=9)
+        label, looks = seen[key]
+        handles.append(tuple(_legend_marker(Line2D, kw) for kw in looks[:LEGEND_COLOURS]))
+        labels.append(label)
+    if drawn:
+        used = list(dict.fromkeys(colours[s.group or s.block] for *_, s in drawn))
+        handles.append(tuple(Patch(fc=to_rgba(c, 0.38), ec=c, lw=1.6) for c in used[:LEGEND_COLOURS]))
+        labels.append("differential pair")
+    ax.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.03), ncol=5, frameon=False, fontsize=9,
+              handlelength=3.4, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.3)})
     for suffix in (".png", ".pdf"): fig.savefig(path.with_suffix(suffix), dpi=110, bbox_inches="tight")
     plt.close(fig)
+
+
+def _legend_marker(Line2D, kw):
+    face = kw.get("facecolors") or kw["c"]
+    return Line2D([], [], ls="", marker=kw.get("marker", "o"), markersize=min(kw["s"], 110) ** 0.5,
+                  markerfacecolor=face, markeredgecolor=kw.get("edgecolors", face), markeredgewidth=0.4 if "linewidths" in kw else 1)
 
 
 def _watermark(ax, text, pins):
