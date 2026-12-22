@@ -4,10 +4,10 @@ from collections import defaultdict
 
 PALETTE = ["#1c7ed6", "#2f9e44", "#7048e8", "#d6336c", "#0c8599", "#a16207", "#4dabf7", "#74b816", "#c2255c", "#495057",
            "#e67700", "#087f5b", "#862e9c", "#845ef7"]
-ADDR, CONFIG, GT, POWER = "#e8590c", "#ae3ec9", "#9c36b5", "#f08c00"
+ADDR, SYSCLK, CONFIG, GT, POWER = "#e8590c", "#212529", "#ae3ec9", "#9c36b5", "#f08c00"
 MARKER = {"dq": "o", "dqs": "D", "dm": "s", "addr": "^", "ck": "*", "sysclk": "*", "clock": "*", "refclk": "*",
           "gt": "h", "data": "o", "gpio": "p", "config": "P", "strap": "P"}
-LABEL = {"dq": "DQ", "dqs": "DQS", "dm": "DM", "addr": "address/command", "ck": "DRAM CK", "sysclk": "DRAM system clock",
+LABEL = {"dq": "DQ", "dqs": "DQS", "dm": "DM", "addr": "address/command", "ck": "DRAM CK (out)", "sysclk": "DRAM system clock (in)",
          "clock": "clock", "refclk": "GT reference clock", "gt": "GT lane", "data": "SERDES lane", "gpio": "plain I/O",
          "config": "config flash", "strap": "config strap"}
 
@@ -35,23 +35,24 @@ def _pairs(board):
 
 
 def _colours(design):
-    """Colour per group: address and memory clocks orange, config purple, the rest from the palette in order."""
+    """Colour per group: address and CK orange, system clock black, config purple, the rest from the palette."""
     out, palette = {}, iter(PALETTE * 5)
     for s in design.signals().values():
         g = s.group or s.block
         if g in out: continue
-        out[g] = ADDR if s.role in ("addr", "ck", "sysclk") else CONFIG if s.role in ("config", "strap") else next(palette)
+        fixed = {"addr": ADDR, "ck": ADDR, "sysclk": SYSCLK, "config": CONFIG, "strap": CONFIG}
+        out[g] = fixed.get(s.role) or next(palette)
     return out
 
 
 def _label_spot(pins, busy, placed, text, package):
-    """Position near the group that covers few assigned balls and no other label."""
+    """Position near the group that covers few assigned balls, no clocks and no other label."""
     cx, cy = sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
     w, h = 0.085 * max(map(len, text.split("\n"))) + 0.1, 0.2 * (text.count("\n") + 1) + 0.05   # half size, in balls
     def cost(x, y):
-        hit = sum(abs(x - a) < w + 0.2 and abs(y - b) < h + 0.2 for a, b in busy)
+        hit = sum(weight for a, b, weight in busy if abs(x - a) < w + 0.2 and abs(y - b) < h + 0.2)
         clash = sum(abs(x - a) < w + ow + 0.1 and abs(y - b) < h + oh + 0.1 for a, b, ow, oh in placed)
-        return 2 * hit + 50 * clash + 1.2 * math.hypot(x - cx, y - cy)
+        return hit + 50 * clash + 1.2 * math.hypot(x - cx, y - cy)
     xs = [cx + i / 4 for i in range(-28, 29) if w < cx + i / 4 < package.cols + 1 - w]
     ys = [cy + i / 4 for i in range(-28, 29) if h < cy + i / 4 < package.rows + 1 - h]
     x, y = min(((x, y) for x in xs for y in ys), key=lambda q: cost(*q))
@@ -98,14 +99,15 @@ def draw(design, board, path, pairs=True):
         ax.add_patch(Polygon(_region([p, n], r=0.36), closed=True, fc=to_rgba(c, 0.38), ec=c, lw=1.6, zorder=2.5))
 
     captions = {b.name: b.caption for b in design.blocks}
-    busy = [(pin.col, pin.row) for pins in groups.values() for pin in pins]
+    busy = [(pin.col, pin.row, 12 if MARKER[board.signal_at[pin.ball].role] == "*" else 2) for pins in groups.values() for pin in pins]
     placed = []
     for g, pins in groups.items():
         roles = {board.signal_at[p.ball].role for p in pins}
-        if roles <= {"config", "strap", "gpio", "clock", "sysclk"}: continue      # scattered by nature: no region
+        if roles <= {"config", "strap", "gpio", "clock"}: continue      # scattered by nature: no region
         addr = "addr" in roles
-        ax.add_patch(Polygon(_region(pins), closed=True, fc=colours[g], alpha=0.07 if addr else 0.14, ec=colours[g],
-                             lw=1.8, ls="--" if addr else "-", zorder=1))
+        if roles != {"sysclk"}:                       # one pair: the label is enough
+            ax.add_patch(Polygon(_region(pins), closed=True, fc=colours[g], alpha=0.07 if addr else 0.14, ec=colours[g],
+                                 lw=1.8, ls="--" if addr else "-", zorder=1))
         text = g.replace(" ", "\n", 1) + (f"\n{captions[g]}" if captions.get(g) else "")
         x, y = _label_spot(pins, busy, placed, text, pk)
         cx, cy = sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)

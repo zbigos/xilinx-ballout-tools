@@ -88,7 +88,8 @@ class Dram(Block):
     def clock_signals(self):
         if not self.opt["sys_clk"]: return []
         a, b = f"{self.name}_sys_clk_p", f"{self.name}_sys_clk_n"
-        kw = dict(block=self.name, role="sysclk", dir="in", std="DIFF_" + self.addr_std, clock=True)
+        kw = dict(block=self.name, role="sysclk", dir="in", std="DIFF_" + self.addr_std, clock=True,
+                  group=f"{self.name} sys_clk in")
         return [Signal(a, pol="P", mate=b, **kw), Signal(b, pol="N", mate=a, **kw)]
 
     def signals(self):

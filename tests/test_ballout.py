@@ -101,6 +101,12 @@ def test_ddr4_rules(tmp_path):
     assert "DRAM_VRP_USED" in rules(d, p | {"ddr4_reset_n": vrp})
 
 
+def test_system_clock_is_drawn_apart_from_ck(tmp_path):
+    from ballout.render import _colours
+    colours = _colours(design_from(tmp_path, [DDR4], part=KU))
+    assert colours["ddr4 sys_clk in"] != colours["ddr4 addr/cmd"]
+
+
 def test_gt_rules(tmp_path):
     d = design_from(tmp_path, [dict(name="gt", kind="gt", lanes=8, quad=224)], part=KU)
     p = plan(d)
