@@ -43,7 +43,6 @@ AMD publishes one ZIP per family, holding the files of every device in it:
 2. Put the file in `parts/`, or anywhere else and set `package_file` in the spec.
 3. Run `ballout banks <device><package>` and compare the bank and quad counts with the data sheet before planning.
 
-AMD's files can carry a proprietary notice. Ask the user before committing one to a public repository.
 Versal, and families before the 7 series, are not supported.
 
 ## Changing an existing pinout

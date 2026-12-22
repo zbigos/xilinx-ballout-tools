@@ -176,9 +176,9 @@ def test_half_locked_pairs_and_lanes_are_completed(tmp_path):
 
 
 def test_loads_files_without_a_device_line(tmp_path):
-    """Layout of AMD's Zynq UltraScale+ downloads: legal notice first, no Device/Package line, six columns."""
+    """Layout of AMD's Zynq UltraScale+ downloads: comment lines first, no Device/Package line, six columns."""
     f = tmp_path / "xczu7evfbvb900pkg.txt"
-    f.write_text("-- (c) Copyright\n-- DISCLAIMER\n\n"
+    f.write_text("-- comment\n-- comment\n\n"
                  "Pin   Pin Name                  Memory Byte Group  Bank  I/O Type  Super Logic Region\n"
                  "A15   IO_L12N_AD8N_48           NA                 48    HD        NA\n"
                  "AE18  IO_L24P_T3U_N10_64        3U                 64    HP        NA\n"
