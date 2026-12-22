@@ -1,0 +1,19 @@
+# One of everything on an XC7A100T: DRAM, transceivers, an LVDS link in each direction, plain I/O.
+title: XC7A100T with DDR3L, GTP, LVDS links and I/O
+part: xc7a100tfgg484
+vcco: {14: 3.3, 15: 2.5, 16: 2.5}
+
+blocks:
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: gtp, kind: gt, lanes: 4}
+  - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, edge: right}
+  - {name: tx, kind: ioserdes, dir: tx, lanes: 8, factor: 8, std: LVDS_25, edge: right}
+  - {name: qspi, kind: qspi}
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals:
+      clk100: {clock: true}
+      uart_tx: {dir: out}
+      uart_rx: {dir: in}
+      led: {count: 4, dir: out}

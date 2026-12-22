@@ -1,0 +1,15 @@
+# XCKU035 with a 72-bit DDR4 channel on x16 chips, 8 GTH lanes and an LVDS link.
+title: XCKU035, 72-bit DDR4, 8 GTH, LVDS
+part: xcku035ffva1156
+vcco: {64: 2.5}
+
+blocks:
+  - {name: ddr4, kind: dram, type: ddr4, width: 72, bg_bits: 1, banks: [66, 67, 68], edge: top, sys_clk: true}
+  - {name: gth, kind: gt, lanes: 8}
+  - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, bank: 64}
+  - {name: tx, kind: ioserdes, dir: tx, lanes: 8, factor: 8, std: LVDS_25, bank: 64}
+  - name: misc
+    kind: gpio
+    std: LVCMOS25
+    banks: [64]
+    signals: {rst_n: {dir: in}, led: {count: 4, dir: out}}

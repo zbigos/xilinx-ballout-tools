@@ -1,0 +1,25 @@
+# The original board: XC7A100T with two x8 DDR3L chips on the left edge.
+title: XC7A100T, 2 x8 DDR3L (16 bit)
+part: xc7a100tfgg484
+vcco: {34: 1.35, 35: 1.35, 14: 3.3, 16: 3.3}
+
+pins: {clk100: W19, uart_tx: F13, uart_rx: F14}
+
+blocks:
+  - name: ddr3
+    kind: dram
+    type: ddr3l
+    width: 16
+    edge: left
+    addr_bank: 34
+    addr_lanes: [0, 1, 2]
+    byte_lanes: [35.T3, 35.T0]    # byte 0 (U2) next to the address block, byte 1 (U3) above it
+    addr_near: [0, 17]
+  - {name: qspi, kind: qspi}
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals:
+      clk100: {clock: true}
+      uart_tx: {dir: out}
+      uart_rx: {dir: in}

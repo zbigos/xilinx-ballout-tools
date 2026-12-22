@@ -1,0 +1,53 @@
+# Agent guide
+
+You are defining the pinout of an AMD/Xilinx FPGA. `ballout` does the placement and the rule checking; you decide what
+the board needs and judge the result. Never invent ball names or bank facts: look them up with the commands below.
+
+## Workflow
+
+1. **Collect the facts.** Exact part and package, each interface (width, chips, lane count, rate), I/O voltages, and
+   which side of the FPGA each connector or memory sits on. Ask the user for anything that changes the pinout and
+   that you cannot find. The board side is the one people forget to mention.
+2. **Look at the part.** `ballout banks PART --json` gives bank types, sides, columns and transceiver quads.
+   If there is no package file for the part, stop and ask for it. Do not substitute a similar part.
+3. **Write a spec** (`docs/spec.md`). Start loose: name, kind, size, `edge`. Leave banks and lanes to the planner.
+4. **Plan.** `ballout plan spec.yaml -o out --json`. Read `findings`, and `mean_depth` / `max_depth` per block
+   (ball rows from the board edge; lower escapes more easily).
+5. **Look at `out/ballmap.png`.** Check that groups face the right way and do not cross or enclose each other.
+   Numbers alone do not show this.
+6. **Refine** with `edge`, `near`, `bank`, `byte_lanes` or `pins`, one change at a time. Compare depths.
+7. **Hand over** `pins.xdc`, `ballmap.png` and `report.md`, with the open points: assumed voltages, warnings, and that
+   Vivado (memory IP pin validation and I/O DRC) has not confirmed it.
+
+## Changing an existing pinout
+
+- After layout has started, always pass `--keep out/pinout.csv`, so routed pins do not move.
+- To swap pins, edit the `ball` column in `pinout.csv` (the other columns are informational), then run `ballout check`,
+  then `ballout render`. Do not edit `pins.xdc`: it is generated.
+- To make a choice permanent, put it under `pins:` in the spec.
+
+| Safe to swap | Not safe |
+|---|---|
+| DQ bits within a byte (DDR4 write CRC needs care) | DQ between bytes, DQS or DM onto other balls |
+| Whole bytes, with their DQS and DM | P and N of any pair |
+| Address/command signals among themselves | CK off a P/N pair |
+| Link lanes within a bank, if the RTL reorders them | A receive clock off a clock-capable pair |
+
+## Results
+
+- Exit code 0: legal. 1: rule errors, listed in `findings` with `rule`, `ports` and `balls`. 2: bad spec or no solution;
+  `error` says what ran out.
+- Never report a pinout with errors as done, and never silence one by deleting the block or port that caused it.
+- "No solution" is a real answer. Say which resource ran out and offer the options: another bank voltage, a narrower
+  interface, a bigger package.
+
+## Working on this repo
+
+- `ballout/package.py` parses AMD files, `model.py` holds shared types, `blocks/` has one file per interface,
+  `checks.py` has the rules for every design, `outputs.py` and `render.py` write files.
+- A block's `check()` must judge a pinout on its own and never call or trust `place()`. That separation is what makes
+  hand edits safe.
+- A new interface is a `Block` subclass with `signals`, `place` and `check`, registered in `blocks/__init__.py`.
+- Every rule needs a test that breaks it, an entry in `docs/rules.md` and, where possible, the AMD document it is from.
+- Run `pytest` before committing. `tests/golden_a7_ddr3.csv` is a real board: if it changes, the change is a bug unless
+  you can explain it.
