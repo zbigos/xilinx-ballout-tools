@@ -11,7 +11,7 @@ close to a limit.
 | `BALL_TWICE`, `BALL_UNKNOWN`, `BALL_AVOIDED`, `LOCK_MOVED` | bookkeeping |
 | `NOT_AN_IO` | a user signal on a power, ground, transceiver or dedicated ball |
 | `STD_BANK_TYPE` | I/O standard not available in that bank type (UG471, UG571) |
-| `VCCO` | standards in one bank need different supplies, or not the one the board provides (UG471, UG571) |
+| `VCCO` | standards in one bank need different supplies, or not the one the board provides; or the board feeds an HP bank more than 1.8 V (UG471, UG571) |
 | `VREF_USED` | a VREF ball carries a signal in a bank that needs VREF (UG471) |
 | `DIFF_PAIR`, `DIFF_POLARITY` | differential signals must sit on a P/N pair, the right way round |
 | `CLOCK_PIN`, `CLOCK_N_SIDE` | clock inputs need MRCC/SRCC/GC balls; single-ended clocks use the P side (UG472, UG572) |
@@ -24,10 +24,10 @@ LVDS inputs without internal termination accept any VCCO.
 | Rule | Meaning |
 |---|---|
 | `DRAM_BYTE_SPLIT` | DQ, DQS and DM of a byte share one byte lane |
-| `DRAM_LANE_SHARED` | one byte per lane |
+| `DRAM_LANE_SHARED` | one byte per lane, and no lane shared between two `dram` blocks |
 | `DRAM_DQS_PIN` | DDR3: DQS on the lane's DQS pair |
 | `DRAM_LANE_POSITION` | DDR4: DQS on N6/N7, DM on N0, DQ on N2-N5 and N8-N11 |
-| `DRAM_ADDR_SPLIT` | address, command and CK in one bank |
+| `DRAM_ADDR_SPLIT` | address, command and CK in one bank (`reset_n` may leave it) |
 | `DRAM_ADDR_IN_DATA_LANE`, `DRAM_ADDR_NO_LANE` | address uses byte lanes without data (DDR4 may borrow N1 and N12) |
 | `DRAM_BANKS_NOT_ADJACENT`, `DRAM_TOO_MANY_BANKS` | at most three adjacent banks in one I/O column |
 | `DRAM_ADDR_NOT_MIDDLE` | with three banks, address is in the middle one |

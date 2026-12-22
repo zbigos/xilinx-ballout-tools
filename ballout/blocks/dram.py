@@ -1,16 +1,22 @@
 """DDR3/DDR3L on 7 series (MIG, UG586) and DDR4 on UltraScale/UltraScale+ (PG150)."""
+import math
 import re
+from collections import Counter, defaultdict
 from itertools import combinations
+from statistics import fmean as mean
 
-from ..model import REQUIRED, Block, PlanError, Signal, pairs_of
+from ..model import REQUIRED, Block, PlanError, Signal, free_pairs
 
 TYPES = {           # data standard, address standard, families
     "ddr3": ("SSTL15", "SSTL15", ("7series",)),
     "ddr3l": ("SSTL135", "SSTL135", ("7series",)),
     "ddr4": ("POD12", "SSTL12", ("ultrascale", "ultrascale+")),
 }
-# UltraScale byte lane positions (PG150)
-N_DM, N_DQS, N_DQ, N_SHARED = 0, (6, 7), (2, 3, 4, 5, 8, 9, 10, 11), (1, 12)
+# DDR4: which of N0..N12 in a byte lane carries what (PG150). Address may borrow the two left over.
+POSITIONS = {"dm": (0,), "dqs": (6, 7), "dq": (2, 3, 4, 5, 8, 9, 10, 11)}
+LEFT_OVER = (1, 12)
+LANE_ROLES = ("dq", "dqs", "dm", "ck", "addr")      # tied to the memory controller's byte lanes
+BYTE_BALLS = 11                                     # DQ, DQS and DM: how much a byte weighs against the address bus
 
 
 def parse_lane(text):
@@ -22,9 +28,13 @@ def parse_lane(text):
 def lane_name(lane): return f"{lane[0]}.T{lane[1]}"
 
 
-def mean(values):
-    values = list(values)
-    return sum(values) / len(values)
+def mean_along(pins, edge):
+    return mean(p.along(edge) for p in pins)
+
+
+def is_reset(signal):
+    """reset_n is slow and static, so it may leave the address bank."""
+    return signal.port.endswith("reset_n")
 
 
 class Dram(Block):
@@ -95,158 +105,204 @@ class Dram(Block):
         return [Signal(a, pol="P", mate=b, **kw), Signal(b, pol="N", mate=a, **kw)]
 
     def signals(self):
-        return [s for k in range(self.nbytes) for s in self.byte_signals(k)] + self.addr_signals() + self.clock_signals()
+        data = [s for k in range(self.nbytes) for s in self.byte_signals(k)]
+        return data + self.addr_signals() + self.clock_signals()
 
     # --------------------------------------------------------------- planning
-    def _room(self, board, lane, signals):
-        """Balls of a lane that these signals may use: free ones plus any they already hold (locks)."""
-        mine = {board.ball_of[s.port] for s in signals if s.port in board.ball_of}
-        return [p for p in self.package.lane(*lane) if p.ball in mine or board.usable(p)]
+    def place(self, board):
+        if not board.missing(self.signals()):
+            return
+        byte_lanes, addr_bank, addr_lanes = self._choose_lanes(board)
+        edge = self._edge(byte_lanes)
+        addr = self._addr_pins(board, addr_bank, addr_lanes)
+        data = [p for lane in byte_lanes for p in self.package.lane(*lane)]
+        # +1 or -1: which way the fly-by runs along the edge, from the address block to the last byte
+        toward = 1 if mean_along(addr, edge) <= mean_along(data, edge) else -1
+        for k, lane in enumerate(byte_lanes):
+            self._place_byte(board, k, lane, edge, toward)
+        self._place_clock(board, addr_bank, addr_lanes)
+        self._place_addr(board, addr_bank, addr_lanes, edge, toward)
 
-    def _fits_byte(self, board, lane, k):
-        sig = self.byte_signals(k)
-        pins = self._room(board, lane, sig)
-        if self.ddr4:
-            need = {*N_DQS, *N_DQ} | ({N_DM} if self.opt["dm"] else set())
-            return need <= {p.lane_pos for p in pins}
-        return sum(p.is_dqs for p in pins) == 2 and len(pins) >= len(sig)
+    def _free(self, board, lane):
+        """Balls of a lane that this interface may still take. A lane serves one memory controller only."""
+        if self._other_drams(board, lane):
+            return []
+        return [p for p in self.package.lane(*lane) if board.usable(p)]
+
+    def _other_drams(self, board, lane):
+        """Names of other DRAM blocks with a signal in this lane."""
+        there = [board.signal_at[p.ball] for p in self.package.lane(*lane) if p.ball in board.signal_at]
+        return {s.block for s in there if s.block != self.name and s.role in LANE_ROLES and not is_reset(s)}
 
     def _addr_pins(self, board, bank, lanes):
-        return [p for t in lanes for p in self._room(board, (bank, t), self.addr_signals())]
-
-    def _bank_sets(self, board):
-        """Candidate groups of adjacent banks in one I/O column."""
-        ok = [b for b in self.package.io_banks
-              if board.accepts(b, self.addr_signals()[2]) and (not self.ddr4 or self.package.bank_type(b) == "HP")]
-        if self.opt["banks"]:
-            if bad := [b for b in self.opt["banks"] if b not in ok]:
-                raise PlanError(f"{self.name}: bank(s) {bad} cannot run {self.addr_std} "
-                                "(missing on this package, wrong bank type, or another VCCO)")
-            return [sorted(self.opt["banks"])]
-        runs = [ok[i:i + n] for n in (1, 2, 3) for i in range(len(ok) - n + 1)]
-        return [r for r in runs if r[-1] - r[0] == len(r) - 1 and len({self.package.column(b) for b in r}) == 1]
-
-    def _locked_lanes(self, board):
-        """{byte: lane} dictated by locked balls."""
-        out = {}
-        for k in range(self.nbytes):
-            for s in self.byte_signals(k):
-                if pin := board.pin(s.port): out[k] = (pin.bank, pin.lane)
-        return out
+        """Balls for the address block: those it already holds and the free ones of its lanes."""
+        held = [pin for s in self.addr_signals() if (pin := board.pin(s.port))]
+        return held + [p for t in lanes for p in self._free(board, (bank, t))]
 
     def _choose_lanes(self, board):
         """(byte lanes in byte order, address bank, address lanes) with the lowest total ball cost."""
-        o, n_addr = self.opt, len(self.addr_signals())
-        fixed = {k: parse_lane(t) for k, t in enumerate(o["byte_lanes"] or [])} | self._locked_lanes(board)
-        locked_addr = {(p.bank, p.lane) for s in self.addr_signals() if (p := board.pin(s.port))}
-        lane_cost = lambda lane: mean(self.cost(p) for p in self.package.lane(*lane))
+        fixed = self._fixed_lanes(board)
+        loose = [k for k in range(self.nbytes) if k not in fixed]
+        n_addr = len(self.addr_signals())
         best = None
         for banks in self._bank_sets(board):
-            if not {b for b, _ in fixed.values()} <= set(banks): continue
-            candidates = [o["addr_bank"]] if o["addr_bank"] else [banks[1]] if len(banks) == 3 else banks
-            for ab in candidates:
-                if ab not in banks or not {b for b, _ in locked_addr} <= {ab}: continue
-                groups = [tuple(o["addr_lanes"])] if o["addr_lanes"] else \
-                    [tuple(range(i, i + n)) for n in (2, 3, 4) for i in range(5 - n)]
-                for lanes in groups:
-                    addr = self._addr_pins(board, ab, lanes)
-                    if len(addr) < n_addr: continue
-                    taken = {(ab, t) for t in lanes} | locked_addr
-                    if taken & set(fixed.values()): continue
-                    todo = [k for k in range(self.nbytes) if k not in fixed]
-                    free = [(b, t) for b in banks for t in range(4)
-                            if (b, t) not in taken and (b, t) not in fixed.values()
-                            and self._fits_byte(board, (b, t), todo[0] if todo else 0)]
-                    if len(free) < len(todo): continue
-                    pick = sorted(free, key=lane_cost)[:len(todo)]
-                    total = (11 * sum(map(lane_cost, [*pick, *fixed.values()]))
-                             + n_addr * mean(self.cost(p) for p in addr))
-                    if best is None or total < best[0]: best = (total, pick, todo, fixed, ab, lanes)
+            if not {bank for bank, _ in fixed.values()} <= set(banks):
+                continue
+            for addr_bank, addr_lanes in self._addr_choices(board, banks):
+                taken = {(addr_bank, t) for t in addr_lanes} | self._held_addr_lanes(board)
+                if taken & set(fixed.values()):
+                    continue
+                free = [(b, t) for b in banks for t in range(4) if (b, t) not in taken and (b, t) not in fixed.values()]
+                free = [lane for lane in free if loose and self._fits_byte(board, lane, loose[0])]
+                if len(free) < len(loose):
+                    continue
+                picked = sorted(free, key=self._lane_cost)[:len(loose)]
+                addr = self._addr_pins(board, addr_bank, addr_lanes)
+                cost = (BYTE_BALLS * sum(self._lane_cost(lane) for lane in [*picked, *fixed.values()])
+                        + n_addr * mean(self.cost(p) for p in addr))
+                has_gap = len(addr_lanes) > 0 and addr_lanes[-1] - addr_lanes[0] >= len(addr_lanes)
+                if best is None or (has_gap, cost) < best[0]:
+                    best = ((has_gap, cost), picked, addr_bank, addr_lanes)
         if best is None:
+            hint = " (try other banks, or fewer fixed lanes)" if self.opt["banks"] or fixed else ""
             raise PlanError(f"{self.name}: no set of adjacent banks has room for {self.nbytes} byte lane(s) plus "
-                            f"{n_addr} address/control balls in one bank"
-                            + (" (try other banks, or fewer fixed lanes)" if o["banks"] or fixed else ""))
-        _, pick, todo, fixed, ab, lanes = best
-        # Bytes run along the edge, starting at the address end (the fly-by order).
-        edge = self._edge(pick + list(fixed.values()))
-        where = lambda lane: mean(p.along(edge) for p in self.package.lane(*lane))
-        pick.sort(key=where)
-        start = mean(p.along(edge) for t in lanes for p in self.package.lane(ab, t))
-        if pick and abs(where(pick[-1]) - start) < abs(where(pick[0]) - start): pick.reverse()
-        chosen = fixed | dict(zip(todo, pick))
-        return [chosen[k] for k in range(self.nbytes)], ab, lanes
+                            f"{n_addr} address/control balls in one bank{hint}")
+        _, picked, addr_bank, addr_lanes = best
+        self._sort_from_address(picked, self._edge([*picked, *fixed.values()]), self._addr_pins(board, addr_bank, addr_lanes))
+        chosen = fixed | dict(zip(loose, picked))
+        return [chosen[k] for k in range(self.nbytes)], addr_bank, addr_lanes
+
+    def _fixed_lanes(self, board):
+        """{byte: lane} dictated by the byte_lanes option or by balls the byte already holds."""
+        out = {k: parse_lane(text) for k, text in enumerate(self.opt["byte_lanes"] or [])}
+        for k in range(self.nbytes):
+            for s in self.byte_signals(k):
+                if pin := board.pin(s.port):
+                    out[k] = (pin.bank, pin.lane)
+        return out
+
+    def _held_addr_lanes(self, board):
+        """Lanes closed to data because an address ball sits there. DDR4 may put one on N1 or N12 of a data lane."""
+        held = [pin for s in self.addr_signals() if (pin := board.pin(s.port))]
+        return {(p.bank, p.lane) for p in held if not self._may_join_data(p)}
+
+    def _bank_sets(self, board):
+        """Candidate groups of one to three adjacent banks in one I/O column."""
+        ok = [b for b in self.package.io_banks
+              if board.accepts(b, self.addr_signals()[2]) and (not self.ddr4 or self.package.bank_type(b) == "HP")]
+        if wanted := self.opt["banks"]:
+            if bad := [b for b in wanted if b not in ok]:
+                raise PlanError(f"{self.name}: bank(s) {bad} cannot run {self.addr_std} "
+                                "(missing on this package, wrong bank type, or another VCCO)")
+            ok = [b for b in ok if b in wanted]
+        runs = [ok[i:i + n] for n in (1, 2, 3) for i in range(len(ok) - n + 1)]
+        return [r for r in runs if r[-1] - r[0] == len(r) - 1 and len({self.package.column(b) for b in r}) == 1]
+
+    def _addr_choices(self, board, banks):
+        """[(bank, lanes)] with room for the address signals that still need a ball."""
+        todo = board.missing(self.addr_signals())
+        candidates = [banks[1]] if len(banks) == 3 else banks
+        if wanted := self.opt["addr_bank"]:
+            candidates = [b for b in candidates if b == wanted]
+        held = {pin.bank for s in self.addr_signals() if not is_reset(s) and (pin := board.pin(s.port))}
+        candidates = [b for b in candidates if held <= {b}]
+        if not todo:
+            groups = [()]
+        elif self.opt["addr_lanes"]:
+            groups = [tuple(sorted(self.opt["addr_lanes"]))]
+        else:
+            groups = [group for n in (1, 2, 3, 4) for group in combinations(range(4), n)]
+        return [(b, group) for b in candidates for group in groups
+                if sum(len(self._free(board, (b, t))) for t in group) >= len(todo)]
+
+    def _fits_byte(self, board, lane, k):
+        todo = Counter(s.role for s in board.missing(self.byte_signals(k)))
+        free = self._free(board, lane)
+        if self.ddr4:
+            return all(todo[role] <= sum(p.lane_pos in POSITIONS[role] for p in free) for role in POSITIONS)
+        strobes = sum(p.is_dqs for p in free)
+        return todo["dqs"] <= strobes and todo["dq"] + todo["dm"] <= len(free) - strobes
+
+    def _lane_cost(self, lane):
+        return mean(self.cost(p) for p in self.package.lane(*lane))
+
+    def _sort_from_address(self, lanes, edge, addr):
+        """Bytes run along the edge, starting at the address end (the fly-by order)."""
+        if not lanes:
+            return
+        where = lambda lane: mean_along(self.package.lane(*lane), edge)
+        lanes.sort(key=where)
+        start = mean_along(addr, edge)
+        if abs(where(lanes[-1]) - start) < abs(where(lanes[0]) - start):
+            lanes.reverse()
 
     def _edge(self, lanes):
-        return self.opt["edge"] or self.package.side([p for l in lanes for p in self.package.lane(*l)])
-
-    def place(self, board):
-        lanes, addr_bank, addr_lanes = self._choose_lanes(board)
-        edge = self._edge(lanes)
-        along = lambda ps: mean(p.along(edge) for p in ps)
-        addr = self._addr_pins(board, addr_bank, addr_lanes)
-        data = [p for l in lanes for p in self.package.lane(*l)]
-        toward = 1 if along(addr) <= along(data) else -1    # direction of the fly-by along the edge
-        for k, lane in enumerate(lanes): self._place_byte(board, k, lane, edge, toward)
-        self._place_clock(board, addr_bank, addr_lanes)
-        self._place_addr(board, addr_bank, addr_lanes, edge, toward)
+        return self.opt["edge"] or self.package.side([p for lane in lanes for p in self.package.lane(*lane)])
 
     def _place_byte(self, board, k, lane, edge, toward):
         if not self._fits_byte(board, lane, k):
             raise PlanError(f"{self.name}: byte {k} does not fit in lane {lane_name(lane)}")
-        todo = [s for s in self.byte_signals(k) if s.port not in board.ball_of]
-        role = lambda r: [s for s in todo if s.role == r]
-        pins = [p for p in self.package.lane(*lane) if board.usable(p)]
+        todo = defaultdict(list)
+        for s in board.missing(self.byte_signals(k)):
+            todo[s.role].append(s)
+        free = self._free(board, lane)
         if self.ddr4:
-            strobe = {"P": N_DQS[0], "N": N_DQS[1]}
-            at = {p.lane_pos: p for p in pins}
-            for s in role("dqs"): board.place(s, at[strobe[s.pol]])
-            for s in role("dm"): board.place(s, at[N_DM])
-            pins = [p for p in pins if p.lane_pos in N_DQ]
+            strobes = [p for p in free if p.lane_pos in POSITIONS["dqs"]]
+            masks = [p for p in free if p.lane_pos in POSITIONS["dm"]]
+            data = [p for p in free if p.lane_pos in POSITIONS["dq"]]
         else:
-            for s in role("dqs"): board.place(s, next(p for p in pins if p.is_dqs and p.pol == s.pol))
-            pins = sorted([p for p in pins if not p.is_dqs], key=lambda p: p.depth(edge, self.package))
-            for s in role("dm"): board.place(s, pins.pop())      # DM is the least critical: deepest ball
+            strobes = [p for p in free if p.is_dqs]
+            data = sorted([p for p in free if not p.is_dqs], key=lambda p: p.depth(edge, self.package))
+            masks = [data.pop()] if todo["dm"] else []      # DM is the least critical: deepest ball
+        for s in todo["dqs"]:
+            board.place(s, next(p for p in strobes if p.pol == s.pol))
+        for s in todo["dm"]:
+            board.place(s, masks[0])
         # DQ bits follow the edge. Any order inside the byte is legal, so layout can swap them later.
-        pins = sorted(pins[:len(role("dq"))], key=lambda p: toward * p.along(edge))
-        for s, p in zip(role("dq"), pins): board.place(s, p)
+        data = sorted(data[:len(todo["dq"])], key=lambda p: toward * p.along(edge))
+        for s, pin in zip(todo["dq"], data):
+            board.place(s, pin)
 
     def _place_clock(self, board, addr_bank, addr_lanes):
         """System clock on a clock-capable pair in the interface's column, address bank preferred."""
-        todo = [s for s in self.clock_signals() if s.port not in board.ball_of]
-        if not todo: return
-        col = self.package.column(addr_bank)
-        pairs = [(p, self.package.partner(p)) for b in self.package.io_banks for p in self.package.io_banks[b]
-                 if p.pol == "P" and p.clock_capable and self.package.column(b) == col and board.accepts(b, todo[0])]
-        pairs = [(p, n) for p, n in pairs if board.usable(p) and board.usable(n)]
+        todo = board.missing(self.clock_signals())
+        if not todo:
+            return
+        column = self.package.column(addr_bank)
+        pairs = [pair for b in self.package.io_banks if self.package.column(b) == column
+                 for pair in free_pairs(board, b, todo) if pair[0].clock_capable]
         # only sit among the address lanes if the address bus still fits afterwards
-        if len(self._addr_pins(board, addr_bank, addr_lanes)) < len(self.addr_signals()) + 2:
+        room = sum(len(self._free(board, (addr_bank, t))) for t in addr_lanes)
+        if room < len(board.missing(self.addr_signals())) + 2:
             pairs = [(p, n) for p, n in pairs if p.bank != addr_bank or p.lane not in addr_lanes]
-        if not pairs: raise PlanError(f"{self.name}: no free clock-capable pair for sys_clk in the column of bank {addr_bank}")
+        if not pairs:
+            raise PlanError(f"{self.name}: no free clock-capable pair for sys_clk in the column of bank {addr_bank}")
         # deepest pair first: it is slow, so leave the easy escapes to the address bus
-        p, n = min(pairs, key=lambda pn: (abs(pn[0].bank - addr_bank), -self.cost(pn[0])))
-        for s in todo: board.place(s, p if s.pol == "P" else n)
+        pair = min(pairs, key=lambda pair: (abs(pair[0].bank - addr_bank), -self.cost(pair[0])))
+        for s, pin in zip(todo, pair):
+            board.place(s, pin)
 
     def _place_addr(self, board, bank, lanes, edge, toward):
-        pool = [p for t in lanes for p in self.package.lane(bank, t) if board.usable(p)]
+        todo = board.missing(self.addr_signals())
+        if not todo:
+            return
+        pool = [p for t in lanes for p in self._free(board, (bank, t))]
         if self.opt["addr_near"]:
             x, y = self.opt["addr_near"]
         else:                                                    # where the address block meets the data
-            a = [p.along(edge) for p in pool]
-            end = max(a) if toward > 0 else min(a)
+            end = max(toward * p.along(edge) for p in pool) * toward
             x, y = {"left": (0, end), "right": (self.package.cols + 1, end),
                     "top": (end, 0), "bottom": (end, self.package.rows + 1)}[edge]
-        near = lambda p: ((p.col - x) ** 2 + (p.row - y) ** 2) ** 0.5
-        pool.sort(key=near)
-        todo = [s for s in self.addr_signals() if s.port not in board.ball_of]
-        for ps, ns in pairs_of(todo)[0]:
+        pool.sort(key=lambda p: math.hypot(p.col - x, p.row - y))
+        if todo[0].role == "ck":
             p = next((p for p in pool if p.pol == "P" and not p.is_dqs and self.package.partner(p) in pool), None)
-            if not p: raise PlanError(f"{self.name}: no free P/N pair for CK in bank {bank}")
-            for s, pin in ((ps, p), (ns, self.package.partner(p))):
-                board.place(s, pin); pool.remove(pin)
-        rest = [s for s in todo if s.port not in board.ball_of]
-        if len(rest) > len(pool):
-            raise PlanError(f"{self.name}: {len(rest)} address signals for {len(pool)} balls in bank {bank} lanes {lanes}")
-        for s, p in zip(rest, pool): board.place(s, p)
+            if not p:
+                raise PlanError(f"{self.name}: no free P/N pair for CK in bank {bank}")
+            for s, pin in zip(todo[:2], (p, self.package.partner(p))):
+                board.place(s, pin)
+                pool.remove(pin)
+        for s, pin in zip(board.missing(todo), pool):
+            board.place(s, pin)
 
     # --------------------------------------------------------------- checking
     def check(self, board):
@@ -266,26 +322,34 @@ class Dram(Block):
             for s, p in sig: self._check_byte_pin(s, p, err)
         ports = [(s, board.pin(s.port)) for s in self.addr_signals()]
         ports = [(s, p) for s, p in ports if p and p.is_io]
-        core = [(s, p) for s, p in ports if not s.port.endswith("reset_n")]     # reset_n is slow and static
+        core = [(s, p) for s, p in ports if not is_reset(s)]
         addr_banks = {p.bank for _, p in core}
         if len(addr_banks) > 1:
             err("DRAM_ADDR_SPLIT", f"address/control is spread over banks {sorted(addr_banks)}; it must stay in one bank",
                 *(s.port for s, _ in core))
         for s, p in ports:
-            if (p.bank, p.lane) in data_lanes and not (self.ddr4 and p.lane_pos in N_SHARED):
+            if (p.bank, p.lane) in data_lanes and not self._may_join_data(p):
                 err("DRAM_ADDR_IN_DATA_LANE", f"{s.port} on {p.ball} sits in lane {lane_name((p.bank, p.lane))}, "
                     f"which carries byte {data_lanes[(p.bank, p.lane)]}", s.port)
             elif p.lane is None:
                 err("DRAM_ADDR_NO_LANE", f"{s.port} on {p.ball} ({p.func}) is not in a byte lane", s.port)
+        for lane in sorted(data_lanes.keys() | {(p.bank, p.lane) for _, p in core}, key=str):
+            for other in sorted(self._other_drams(board, lane)):
+                err("DRAM_LANE_SHARED", f"lane {lane_name(lane)} also carries signals of {other}; "
+                    "two memory controllers cannot share a byte lane")
         self._check_banks({b for b, _ in data_lanes} | addr_banks, addr_banks, board, err)
         return out
+
+    def _may_join_data(self, pin):
+        """DDR4: address signals may use the two balls of a data lane that the byte leaves over."""
+        return self.ddr4 and pin.lane_pos in LEFT_OVER
 
     def _check_byte_pin(self, s, p, err):
         if not self.ddr4:
             if s.role == "dqs" and not p.is_dqs:
                 err("DRAM_DQS_PIN", f"{s.port} is on {p.ball} ({p.func}); it must use the lane's DQS pair", s.port)
             return
-        allowed = {"dqs": N_DQS, "dm": (N_DM,), "dq": N_DQ}[s.role]
+        allowed = POSITIONS[s.role]
         if p.lane_pos not in allowed:
             err("DRAM_LANE_POSITION", f"{s.port} is on N{p.lane_pos} ({p.ball}); {s.role} must use "
                 + "/".join(f"N{n}" for n in allowed), s.port)

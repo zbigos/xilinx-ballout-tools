@@ -100,6 +100,10 @@ class Board:
         need = iostd.required_vcco(signal.std, signal.dir, signal.diff_term)
         return need is None or self.vcco.get(bank, need) == need
 
+    def missing(self, signals):
+        """The signals that have no ball yet."""
+        return [s for s in signals if s.port not in self.ball_of]
+
     def pin(self, port):
         return self.package.by_ball.get(self.ball_of.get(port))
 
