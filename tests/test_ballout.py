@@ -245,6 +245,20 @@ def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     assert seen == [True, False]
 
 
+def test_readme_lists_every_key():
+    from ballout.blocks import KINDS, gpio
+    from ballout.spec import KEYS
+    listed, section = {}, None
+    table = (ROOT / "README.md").read_text().split("**Every key:**")[1].split("`qspi` has no keys")[0]
+    for line in table.strip().splitlines()[2:]:
+        heading, key = (c.strip().strip("*").strip("`") for c in line.split("|")[1:3])
+        section = heading or section
+        listed.setdefault(section, set()).add(key)
+    expected = {kind: set(cls.options) for kind, cls in KINDS.items() if cls.options}
+    expected |= {"Whole design": KEYS, "Every block": {"name", "kind", "edge", "near"}, "Each `gpio` signal": gpio.SIGNAL_OPTIONS}
+    assert listed == expected
+
+
 def test_readme_spec_does_what_it_says(tmp_path):
     readme = (ROOT / "README.md").read_text()
     path = tmp_path / "readme.yaml"

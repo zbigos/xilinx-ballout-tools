@@ -107,21 +107,70 @@ and a `report.md` with the bank budget and a table for every interface
 | `byte_lanes: [35.T3, 35.T0]`, `channels: ["216.3", ...]` | the exact lane for each byte or serial lane |
 | `pins: {port: ball}` | that exact ball |
 
-**What each interface is:**
+**Every key:**
 
-| Block | You can set |
-|---|---|
-| `dram` | DDR3, DDR3L or DDR4; 8 to 72 bits; address and bank group bits; data mask; system clock; address bank and lanes |
-| `gt` | lane count and order, reference clock, or a clock shared with another block |
-| `ioserdes` | direction, lanes, serialisation factor, DDR or SDR, differential or single-ended, termination, forwarded clock, clocking scheme |
-| `gpio` | any number of named signals, each with its own standard, direction, clock or differential setting |
+| For | Key | Example values | Meaning |
+|---|---|---|---|
+| **Whole design** | `part` | `xc7a100tfgg484` | device and package |
+|  | `package_file` | `my/part.txt` | a package file somewhere else, instead of `part` |
+|  | `title` | text | heading for the map and report |
+|  | `vcco` | `{14: 3.3, 15: 2.5}` | bank voltages the board fixes |
+|  | `internal_vref` | `[34, 35]` | banks with internal VREF, which frees their VREF balls |
+|  | `avoid` | `[N13, N14]` | balls nothing may use |
+|  | `use_config_pins` | `true` | allow dual-purpose configuration balls |
+|  | `pins` | `{clk100: W19}` | lock a port to a ball |
+|  | `blocks` | list | the interfaces below |
+| **Every block** | `name` | `ddr3` | names the block and its ports |
+|  | `kind` | `dram`, `gt`, `ioserdes`, `gpio`, `qspi` | type of interface |
+|  | `edge` | `left`, `right`, `top`, `bottom` | package side to escape from |
+|  | `near` | `A22` | a ball to gather around, instead of an edge |
+| **`dram`** | `type` | `ddr3`, `ddr3l`, `ddr4` | memory type |
+|  | `width` | `16` | data bits, in steps of 8 |
+|  | `addr_bits` | `15` | address lines |
+|  | `bg_bits` | `2` | DDR4 bank group bits |
+|  | `dm` | `false` | leave out the data mask |
+|  | `sys_clk` | `true` | also place the controller's reference clock |
+|  | `banks` | `[66, 67, 68]` | banks it may use |
+|  | `addr_bank` | `34` | bank for address/command |
+|  | `addr_lanes` | `[0, 1, 2]` | byte lanes for address/command |
+|  | `byte_lanes` | `[35.T3, 35.T0]` | lane of each data byte, byte 0 first |
+|  | `addr_near` | `[0, 17]` | column and row the address balls gather around |
+|  | `dci_cascade` | `true` | free the DCI reference balls |
+|  | `prefix` | `c0_ddr4_` | port name prefix |
+| **`gt`** | `lanes` | `4` | number of lanes |
+|  | `quad` | `224` | first quad |
+|  | `channels` | `["216.3", "216.2"]` | exact channel of each lane, lane 0 first |
+|  | `refclk` | `"216.1"`, `none` | reference clock input |
+|  | `share_refclk` | `pcie` | use another `gt` block's reference clock |
+| **`ioserdes`** | `dir` | `rx`, `tx` | direction |
+|  | `lanes` | `8` | number of data lanes |
+|  | `std` | `LVDS_25` | I/O standard |
+|  | `factor` | `10` | serialisation, 1:10 |
+|  | `rate` | `ddr`, `sdr` | data rate |
+|  | `diff` | `false` | single-ended lanes |
+|  | `diff_term` | `true` | on-chip termination |
+|  | `clock` | `false` | no forwarded clock |
+|  | `clocking` | `bufio`, `mmcm` | keep data in the clock's bank, or let it spread |
+|  | `bank` | `15` | bank to use |
+| **`gpio`** | `signals` | `{led: 4}` | port names; each can set the keys below |
+|  | `std` | `LVCMOS33` | default I/O standard |
+|  | `dir` | `in`, `out`, `inout` | default direction |
+|  | `banks` | `[14, 15]` | banks it may use |
+| **Each `gpio` signal** | `count` | `4` | make a bus |
+|  | `std` | `LVCMOS18` | its own I/O standard |
+|  | `dir` | `out` | its own direction |
+|  | `clock` | `true` | needs a clock-capable ball |
+|  | `diff` | `true` | P/N pair |
+|  | `diff_term` | `true` | on-chip termination |
+
+`qspi` has no keys of its own: its balls are fixed by the silicon. Defaults are in the [spec reference](docs/spec.md).
 
 **What you don't have to say:** strobes go on DQS pairs, receive clocks on clock-capable pairs, address and command
 into a single bank, bytes into fly-by order, and VREF, DCI and configuration balls stay free. The planner also won't
 mix voltages in a bank. If it can't satisfy the spec, it says what ran out.
 
 Later changes don't disturb finished work: `plan --keep pinout.csv` adds or removes interfaces and leaves the pins you
-have already routed where they are. Every key is in the [spec reference](docs/spec.md).
+have already routed where they are.
 
 ## Commands
 
