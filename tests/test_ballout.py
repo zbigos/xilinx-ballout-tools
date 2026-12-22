@@ -245,6 +245,17 @@ def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     assert seen == [True, False]
 
 
+def test_readme_spec_does_what_it_says(tmp_path):
+    readme = (ROOT / "README.md").read_text()
+    path = tmp_path / "readme.yaml"
+    path.write_text(readme.split("## What you can specify")[1].split("```yaml\n")[1].split("```")[0])
+    d = spec.load(path)
+    p = plan(d)
+    assert check(d, p) == []
+    assert p["clk100"] == "W19" and p["cam_n[0]"] == "A20" and p["pcie_txp[0]"] == "D7" and p["pcie_refclk_p"] == "F10"
+    assert not {"N13", "N14"} & set(p.values())
+
+
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
 def test_readme_shows_the_real_example(path):
     readme = (ROOT / "README.md").read_text()

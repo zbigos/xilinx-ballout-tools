@@ -23,16 +23,6 @@ ballout check examples/a7_all.yaml out/pinout.csv
 pytest
 ```
 
-```yaml
-part: xc7a100tfgg484
-vcco: {14: 3.3, 15: 2.5, 16: 2.5}
-blocks:
-  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
-  - {name: gtp, kind: gt, lanes: 4}
-  - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, edge: right}
-  - {name: board, kind: gpio, std: LVCMOS33, signals: {clk100: {clock: true}, led: {count: 4, dir: out}}}
-```
-
 `plan` writes:
 
 | File | Use |
@@ -42,6 +32,90 @@ blocks:
 | `ballmap.png`, `.pdf` | top view of the package: a region per group, a capsule per differential pair (`--no-pairs` hides those) |
 | `report.md`, `.json` | findings, bank usage, a table per block |
 | `all_balls.csv` | every ball with its net, for schematic symbols and board scripts |
+
+## What you can specify
+
+You say what the board needs, not which ball each signal goes to. Leave something out and the planner decides;
+add a line and it works around you.
+
+```yaml
+part: xc7a100tfgg484
+vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}   # supplies the board already fixes
+avoid: [N13, N14]                            # balls nothing may touch
+pins:                                        # locks; one half of a pair is enough
+  clk100: W19
+  "cam_p[0]": B20
+
+blocks:
+  - name: ddr3                 # 16-bit DDR3L that escapes to the left
+    kind: dram
+    type: ddr3l
+    width: 16
+    edge: left
+
+  - name: pcie                 # four lanes in reverse order, on the second reference clock
+    kind: gt
+    lanes: 4
+    channels: ["216.3", "216.2", "216.1", "216.0"]
+    refclk: "216.1"
+
+  - name: cam                  # LVDS receiver, 1:10, terminated on chip, near one corner
+    kind: ioserdes
+    dir: rx
+    lanes: 4
+    factor: 10
+    std: LVDS_25
+    diff_term: true
+    near: A22
+
+  - name: link                 # LVDS transmitter with its own forwarded clock
+    kind: ioserdes
+    dir: tx
+    lanes: 8
+    std: LVDS_25
+    edge: bottom
+
+  - {name: qspi, kind: qspi}
+
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals:
+      clk100: {clock: true}
+      led: {count: 4, dir: out}
+      sync: {diff: true, std: LVDS_25, dir: in}
+```
+
+which gives:
+
+![Ball map planned from the spec above](docs/img/readme_spec.png)
+
+**Where things go**, from loose to tight:
+
+| You write | You get |
+|---|---|
+| nothing | the closest package edge with room, in a bank whose voltage fits |
+| `edge: left` | balls that escape to that side of the package |
+| `near: A22` | balls gathered around one point, such as a connector or a corner |
+| `bank: 15`, `banks: [34, 35]`, `quad: 224` | that bank or transceiver quad |
+| `byte_lanes: [35.T3, 35.T0]`, `channels: ["216.3", ...]` | the exact lane for each byte or serial lane |
+| `pins: {port: ball}` | that exact ball |
+
+**What each interface is:**
+
+| Block | You can set |
+|---|---|
+| `dram` | DDR3, DDR3L or DDR4; 8 to 72 bits; address and bank group bits; data mask; system clock; address bank and lanes |
+| `gt` | lane count and order, reference clock, or a clock shared with another block |
+| `ioserdes` | direction, lanes, serialisation factor, DDR or SDR, differential or single-ended, termination, forwarded clock, clocking scheme |
+| `gpio` | any number of named signals, each with its own standard, direction, clock or differential setting |
+
+**What you don't have to say:** strobes go on DQS pairs, receive clocks on clock-capable pairs, address and command
+into a single bank, bytes into fly-by order, and VREF, DCI and configuration balls stay free. The planner also won't
+mix voltages in a bank. If it can't satisfy the spec, it says what ran out.
+
+Later changes don't disturb finished work: `plan --keep pinout.csv` adds or removes interfaces and leaves the pins you
+have already routed where they are. Every key is in the [spec reference](docs/spec.md).
 
 ## Commands
 
