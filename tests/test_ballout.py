@@ -224,3 +224,10 @@ def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     example = str(ROOT / "examples/a7_ddr3.yaml")
     assert main(["plan", example, "-o", str(tmp_path / "o")]) == main(["plan", example, "-o", str(tmp_path / "o"), "--no-pairs"]) == 0
     assert seen == [True, False]
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
+def test_readme_shows_the_real_example(path):
+    readme = (ROOT / "README.md").read_text()
+    assert f"```yaml\n{path.read_text().rstrip()}\n```" in readme
+    assert f"docs/img/{path.stem}.png" in readme and (ROOT / f"docs/img/{path.stem}.png").is_file()

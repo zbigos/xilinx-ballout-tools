@@ -43,16 +43,6 @@ blocks:
 | `report.md`, `.json` | findings, bank usage, a table per block |
 | `all_balls.csv` | every ball with its net, for schematic symbols and board scripts |
 
-## Examples
-
-Each image is the unedited `ballmap.png` from `ballout plan examples/<name>.yaml`.
-
-| | |
-|---|---|
-| ![](docs/img/a7_cameras.png) [`a7_cameras`](examples/a7_cameras.yaml): four LVDS image sensors, DDR3L, PCIe x4 | ![](docs/img/a7_lvds_hub.png) [`a7_lvds_hub`](examples/a7_lvds_hub.yaml): three full-duplex 8-lane LVDS links |
-| ![](docs/img/ku035_accelerator.png) [`ku035_accelerator`](examples/ku035_accelerator.yaml): two 72-bit DDR4 channels, PCIe x8, two serial links | ![](docs/img/ku035_adc.png) [`ku035_adc`](examples/ku035_adc.yaml): two 16-lane LVDS ADCs, 32-bit DDR4, GTH x8 |
-| ![](docs/img/ku035_ddr4.png) [`ku035_ddr4`](examples/ku035_ddr4.yaml): 72-bit DDR4, GTH x8, LVDS in one HR bank | ![](docs/img/a7_ddr3.png) [`a7_ddr3`](examples/a7_ddr3.yaml): a real board, two x8 DDR3L chips |
-
 ## Commands
 
 | Command | Does |
@@ -78,4 +68,208 @@ package file from AMD ("package pinout files"), save it as `parts/<device><packa
 - 7 series and UltraScale(+) only. Tested on the two parts above; UltraScale+ and GTX/GTY parts use the same code but
   have not been tried on a real package file.
 
-Docs: [spec reference](docs/spec.md), [rules](docs/rules.md), [agent guide](AGENTS.md).
+Docs: [examples](#examples), [spec reference](docs/spec.md), [rules](docs/rules.md), [agent guide](AGENTS.md).
+
+## Examples
+
+Each map is the unedited output of `ballout plan` on the config shown above it.
+
+### One of everything
+
+An XC7A100T with DDR3L, four GTP lanes, an 8-lane LVDS link in each direction, the config flash and plain I/O.
+
+[`examples/a7_all.yaml`](examples/a7_all.yaml)
+
+```yaml
+# One of everything on an XC7A100T: DRAM, transceivers, an LVDS link in each direction, plain I/O.
+title: XC7A100T with DDR3L, GTP, LVDS links and I/O
+part: xc7a100tfgg484
+vcco: {14: 3.3, 15: 2.5, 16: 2.5}
+
+blocks:
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: gtp, kind: gt, lanes: 4}
+  - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, edge: right}
+  - {name: tx, kind: ioserdes, dir: tx, lanes: 8, factor: 8, std: LVDS_25, edge: right}
+  - {name: qspi, kind: qspi}
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals:
+      clk100: {clock: true}
+      uart_tx: {dir: out}
+      uart_rx: {dir: in}
+      led: {count: 4, dir: out}
+```
+
+![One of everything: ball map](docs/img/a7_all.png)
+
+### Four LVDS cameras
+
+Each sensor sends its own clock, so each link gets a clock-capable pair in the same bank as its data.
+
+[`examples/a7_cameras.yaml`](examples/a7_cameras.yaml)
+
+```yaml
+# Four LVDS image sensors into an XC7A100T, frame buffer in one x16 DDR3L chip, PCIe x4 out.
+# Each sensor has its own forwarded clock, so each link needs a clock-capable pair in its own bank.
+title: "XC7A100T: 4 LVDS cameras, DDR3L, PCIe x4"
+part: xc7a100tfgg484
+vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}
+
+blocks:
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: pcie, kind: gt, lanes: 4}
+  - {name: cam0, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: top}
+  - {name: cam1, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: right}
+  - {name: cam2, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 15, edge: right}
+  - {name: cam3, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 13, edge: bottom}
+  - {name: qspi, kind: qspi}
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals: {clk100: {clock: true}, perst_n: {dir: in}, i2c_scl: {}, i2c_sda: {}}
+```
+
+![Four LVDS cameras: ball map](docs/img/a7_cameras.png)
+
+### LVDS hub
+
+Three full-duplex 8-lane links and no memory.
+
+[`examples/a7_lvds_hub.yaml`](examples/a7_lvds_hub.yaml)
+
+```yaml
+# LVDS hub: three full-duplex 8-lane links, no memory. Link b spans banks 15 and 13, because
+# bank 15 is short of balls once its configuration pins are kept free.
+title: "XC7A100T: LVDS hub, 3 full-duplex x8 links"
+part: xc7a100tfgg484
+vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5, 35: 2.5}
+
+blocks:
+  - {name: a_rx, kind: ioserdes, dir: rx, lanes: 8, std: LVDS_25, diff_term: true, bank: 16, edge: right}
+  - {name: a_tx, kind: ioserdes, dir: tx, lanes: 8, std: LVDS_25, bank: 16, edge: top}
+  - {name: b_rx, kind: ioserdes, dir: rx, lanes: 8, std: LVDS_25, diff_term: true, bank: 15, edge: right}
+  - {name: b_tx, kind: ioserdes, dir: tx, lanes: 8, std: LVDS_25, bank: 13, edge: bottom}
+  - {name: c_rx, kind: ioserdes, dir: rx, lanes: 8, std: LVDS_25, diff_term: true, bank: 35, near: A1}
+  - {name: c_tx, kind: ioserdes, dir: tx, lanes: 8, std: LVDS_25, bank: 35, near: R1}
+  - {name: qspi, kind: qspi}
+  - {name: board, kind: gpio, std: LVCMOS33, signals: {clk100: {clock: true}, led: {count: 4, dir: out}}}
+```
+
+![LVDS hub: ball map](docs/img/a7_lvds_hub.png)
+
+### A real board
+
+Two x8 DDR3L chips. Here the byte lanes and some balls are fixed by hand instead of left to the planner.
+
+[`examples/a7_ddr3.yaml`](examples/a7_ddr3.yaml)
+
+```yaml
+# The original board: XC7A100T with two x8 DDR3L chips on the left edge.
+title: XC7A100T, 2 x8 DDR3L (16 bit)
+part: xc7a100tfgg484
+vcco: {34: 1.35, 35: 1.35, 14: 3.3, 16: 3.3}
+
+pins: {clk100: W19, uart_tx: F13, uart_rx: F14}
+
+blocks:
+  - name: ddr3
+    kind: dram
+    type: ddr3l
+    width: 16
+    edge: left
+    addr_bank: 34
+    addr_lanes: [0, 1, 2]
+    byte_lanes: [35.T3, 35.T0]    # byte 0 (U2) next to the address block, byte 1 (U3) above it
+    addr_near: [0, 17]
+  - {name: qspi, kind: qspi}
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals:
+      clk100: {clock: true}
+      uart_tx: {dir: out}
+      uart_rx: {dir: in}
+```
+
+![A real board: ball map](docs/img/a7_ddr3.png)
+
+### 72-bit DDR4
+
+One DDR4 channel, eight GTH lanes, and an LVDS link in each direction sharing one HR bank.
+
+[`examples/ku035_ddr4.yaml`](examples/ku035_ddr4.yaml)
+
+```yaml
+# XCKU035 with a 72-bit DDR4 channel on x16 chips, 8 GTH lanes and an LVDS link.
+title: XCKU035, 72-bit DDR4, 8 GTH, LVDS
+part: xcku035ffva1156
+vcco: {64: 2.5}
+
+blocks:
+  - {name: ddr4, kind: dram, type: ddr4, width: 72, bg_bits: 1, banks: [66, 67, 68], edge: top, sys_clk: true}
+  - {name: gth, kind: gt, lanes: 8}
+  - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, bank: 64}
+  - {name: tx, kind: ioserdes, dir: tx, lanes: 8, factor: 8, std: LVDS_25, bank: 64}
+  - name: misc
+    kind: gpio
+    std: LVCMOS25
+    banks: [64]
+    signals: {rst_n: {dir: in}, led: {count: 4, dir: out}}
+```
+
+![72-bit DDR4: ball map](docs/img/ku035_ddr4.png)
+
+### Accelerator card
+
+Two 72-bit DDR4 channels, PCIe x8 and two 4-lane serial links.
+
+[`examples/ku035_accelerator.yaml`](examples/ku035_accelerator.yaml)
+
+```yaml
+# Accelerator card: two 72-bit DDR4 channels, PCIe x8 and two 4-lane serial links.
+title: "XCKU035: 2 x 72-bit DDR4, PCIe x8, 2 serial links x4"
+part: xcku035ffva1156
+vcco: {64: 2.5}
+
+blocks:
+  - {name: ch0, kind: dram, type: ddr4, width: 72, banks: [66, 67, 68], edge: top, sys_clk: true}
+  - {name: ch1, kind: dram, type: ddr4, width: 72, banks: [44, 45, 46], edge: bottom, sys_clk: true}
+  - {name: pcie, kind: gt, lanes: 8, quad: 224}
+  - {name: link0, kind: gt, lanes: 4, quad: 226}
+  - {name: link1, kind: gt, lanes: 4, quad: 227}
+  - name: misc
+    kind: gpio
+    std: LVCMOS25
+    banks: [64]
+    signals: {perst_n: {dir: in}, i2c_scl: {}, i2c_sda: {}, led: {count: 8, dir: out}}
+```
+
+![Accelerator card: ball map](docs/img/ku035_accelerator.png)
+
+### Data acquisition
+
+Two 16-lane LVDS ADCs on 1.8 V HP banks, a 32-bit DDR4 buffer and an 8-lane uplink.
+
+[`examples/ku035_adc.yaml`](examples/ku035_adc.yaml)
+
+```yaml
+# Data acquisition: two LVDS ADCs on 1.8 V HP banks, a 32-bit DDR4 buffer and an 8-lane serial uplink.
+title: "XCKU035: 2 LVDS ADCs x16, 32-bit DDR4, GTH x8"
+part: xcku035ffva1156
+vcco: {47: 1.8, 48: 1.8, 64: 2.5}
+
+blocks:
+  - {name: ddr4, kind: dram, type: ddr4, width: 32, edge: top, sys_clk: true}
+  - {name: uplink, kind: gt, lanes: 8}
+  - {name: adc0, kind: ioserdes, dir: rx, lanes: 16, factor: 8, std: LVDS, diff_term: true, bank: 48, edge: right}
+  - {name: adc1, kind: ioserdes, dir: rx, lanes: 16, factor: 8, std: LVDS, diff_term: true, bank: 47, edge: right}
+  - name: ctrl
+    kind: gpio
+    std: LVCMOS25
+    banks: [64]
+    signals: {ref_clk: {clock: true, diff: true, std: LVDS_25}, spi: 8, led: {count: 4, dir: out}}
+```
+
+![Data acquisition: ball map](docs/img/ku035_adc.png)
