@@ -1,4 +1,4 @@
-"""Draw the ball map: top view, one marker per ball, one tinted region per signal group."""
+"""Draw the ball map: top view, one marker per ball, a region per signal group, a capsule per differential pair."""
 import math
 from collections import defaultdict
 
@@ -28,6 +28,12 @@ def _region(pins, r=0.48):
     return _hull([(p.col + r * math.cos(t * math.pi / 8), p.row + r * math.sin(t * math.pi / 8)) for p in pins for t in range(16)])
 
 
+def _pairs(board):
+    """[(P pin, N pin, Signal)] for every placed differential pair."""
+    return [(board.package.by_ball[ball], board.pin(s.mate), s)
+            for ball, s in board.signal_at.items() if s.pol == "P" and s.mate in board.ball_of]
+
+
 def _colours(design):
     """Colour per group: address and memory clocks orange, config purple, the rest from the palette in order."""
     out, palette = {}, iter(PALETTE * 5)
@@ -41,24 +47,25 @@ def _colours(design):
 def _label_spot(pins, busy, placed, text, package):
     """Position near the group that covers few assigned balls and no other label."""
     cx, cy = sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
-    w, h = 0.16 * max(map(len, text.split("\n"))) + 0.25, 0.36 * (text.count("\n") + 1)
+    w, h = 0.085 * max(map(len, text.split("\n"))) + 0.1, 0.2 * (text.count("\n") + 1) + 0.05   # half size, in balls
     def cost(x, y):
-        hit = sum(abs(x - a) < w + 0.35 and abs(y - b) < h + 0.35 for a, b in busy)
+        hit = sum(abs(x - a) < w + 0.2 and abs(y - b) < h + 0.2 for a, b in busy)
         clash = sum(abs(x - a) < w + ow + 0.1 and abs(y - b) < h + oh + 0.1 for a, b, ow, oh in placed)
-        return hit + 50 * clash + 1.2 * math.hypot(x - cx, y - cy)
-    xs = [cx + i / 2 for i in range(-14, 15) if w < cx + i / 2 < package.cols + 1 - w]
-    ys = [cy + i / 2 for i in range(-14, 15) if h < cy + i / 2 < package.rows + 1 - h]
+        return 2 * hit + 50 * clash + 1.2 * math.hypot(x - cx, y - cy)
+    xs = [cx + i / 4 for i in range(-28, 29) if w < cx + i / 4 < package.cols + 1 - w]
+    ys = [cy + i / 4 for i in range(-28, 29) if h < cy + i / 4 < package.rows + 1 - h]
     x, y = min(((x, y) for x in xs for y in ys), key=lambda q: cost(*q))
     placed.append((x, y, w, h))
     return x, y
 
 
-def draw(design, board, path):
+def draw(design, board, path, pairs=True):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
     from matplotlib.lines import Line2D
-    from matplotlib.patches import Polygon
+    from matplotlib.patches import Patch, Polygon
 
     pk = design.package
     colours, groups, seen = _colours(design), defaultdict(list), {}
@@ -85,6 +92,12 @@ def draw(design, board, path):
 
     for bank, pins in pk.io_banks.items(): _watermark(ax, bank, pins)
     for quad, q in pk.gt.items(): _watermark(ax, quad, [p for c in q["channels"].values() for p in c.values()])
+    drawn = _pairs(board) if pairs else []
+    for p, n, s in drawn:
+        c = colours[s.group or s.block]
+        ax.add_patch(Polygon(_region([p, n], r=0.36), closed=True, fc=to_rgba(c, 0.38), ec=c, lw=1.6, zorder=2.5))
+
+    captions = {b.name: b.caption for b in design.blocks}
     busy = [(pin.col, pin.row) for pins in groups.values() for pin in pins]
     placed = []
     for g, pins in groups.items():
@@ -93,7 +106,7 @@ def draw(design, board, path):
         addr = "addr" in roles
         ax.add_patch(Polygon(_region(pins), closed=True, fc=colours[g], alpha=0.07 if addr else 0.14, ec=colours[g],
                              lw=1.8, ls="--" if addr else "-", zorder=1))
-        text = g.replace(" ", "\n", 1)
+        text = g.replace(" ", "\n", 1) + (f"\n{captions[g]}" if captions.get(g) else "")
         x, y = _label_spot(pins, busy, placed, text, pk)
         cx, cy = sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
         ax.plot([x, cx], [y, cy], color=colours[g], lw=1, zorder=5)
@@ -113,6 +126,7 @@ def draw(design, board, path):
         face = kw.get("facecolors") or ("#868e96" if key in MARKER else kw["c"])
         handles.append(Line2D([], [], ls="", marker=kw.get("marker", "o"), markersize=min(kw["s"], 110) ** 0.5, label=label,
                               markerfacecolor=face, markeredgecolor=kw.get("edgecolors", face)))
+    if drawn: handles.append(Patch(fc=to_rgba("#868e96", 0.38), ec="#868e96", lw=1.6, label="differential pair"))
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.03), ncol=6, frameon=False, fontsize=9)
     for suffix in (".png", ".pdf"): fig.savefig(path.with_suffix(suffix), dpi=110, bbox_inches="tight")
     plt.close(fig)

@@ -1,0 +1,15 @@
+# Data acquisition: two LVDS ADCs on 1.8 V HP banks, a 32-bit DDR4 buffer and an 8-lane serial uplink.
+title: "XCKU035: 2 LVDS ADCs x16, 32-bit DDR4, GTH x8"
+part: xcku035ffva1156
+vcco: {47: 1.8, 48: 1.8, 64: 2.5}
+
+blocks:
+  - {name: ddr4, kind: dram, type: ddr4, width: 32, edge: top, sys_clk: true}
+  - {name: uplink, kind: gt, lanes: 8}
+  - {name: adc0, kind: ioserdes, dir: rx, lanes: 16, factor: 8, std: LVDS, diff_term: true, bank: 48, edge: right}
+  - {name: adc1, kind: ioserdes, dir: rx, lanes: 16, factor: 8, std: LVDS, diff_term: true, bank: 47, edge: right}
+  - name: ctrl
+    kind: gpio
+    std: LVCMOS25
+    banks: [64]
+    signals: {ref_clk: {clock: true, diff: true, std: LVDS_25}, spi: 8, led: {count: 4, dir: out}}

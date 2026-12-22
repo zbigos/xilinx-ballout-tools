@@ -1,0 +1,18 @@
+# Four LVDS image sensors into an XC7A100T, frame buffer in one x16 DDR3L chip, PCIe x4 out.
+# Each sensor has its own forwarded clock, so each link needs a clock-capable pair in its own bank.
+title: "XC7A100T: 4 LVDS cameras, DDR3L, PCIe x4"
+part: xc7a100tfgg484
+vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}
+
+blocks:
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: pcie, kind: gt, lanes: 4}
+  - {name: cam0, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: top}
+  - {name: cam1, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: right}
+  - {name: cam2, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 15, edge: right}
+  - {name: cam3, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 13, edge: bottom}
+  - {name: qspi, kind: qspi}
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals: {clk100: {clock: true}, perst_n: {dir: in}, i2c_scl: {}, i2c_sda: {}}

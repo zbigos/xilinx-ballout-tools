@@ -39,9 +39,19 @@ blocks:
 |---|---|
 | `pinout.csv` | port to ball. The file to edit; `check`, `render` and `plan --keep` read it back |
 | `pins.xdc` | Vivado constraints |
-| `ballmap.png`, `.pdf` | top view of the package |
+| `ballmap.png`, `.pdf` | top view of the package: a region per group, a capsule per differential pair (`--no-pairs` hides those) |
 | `report.md`, `.json` | findings, bank usage, a table per block |
 | `all_balls.csv` | every ball with its net, for schematic symbols and board scripts |
+
+## Examples
+
+Each image is the unedited `ballmap.png` from `ballout plan examples/<name>.yaml`.
+
+| | |
+|---|---|
+| ![](docs/img/a7_cameras.png) [`a7_cameras`](examples/a7_cameras.yaml): four LVDS image sensors, DDR3L, PCIe x4 | ![](docs/img/a7_lvds_hub.png) [`a7_lvds_hub`](examples/a7_lvds_hub.yaml): three full-duplex 8-lane LVDS links |
+| ![](docs/img/ku035_accelerator.png) [`ku035_accelerator`](examples/ku035_accelerator.yaml): two 72-bit DDR4 channels, PCIe x8, two serial links | ![](docs/img/ku035_adc.png) [`ku035_adc`](examples/ku035_adc.yaml): two 16-lane LVDS ADCs, 32-bit DDR4, GTH x8 |
+| ![](docs/img/ku035_ddr4.png) [`ku035_ddr4`](examples/ku035_ddr4.yaml): 72-bit DDR4, GTH x8, LVDS in one HR bank | ![](docs/img/a7_ddr3.png) [`a7_ddr3`](examples/a7_ddr3.yaml): a real board, two x8 DDR3L chips |
 
 ## Commands
 

@@ -26,6 +26,7 @@ class IoSerdes(Block):
         if o["factor"] not in legal:
             raise ValueError(f"{self.name}: factor {o['factor']} is not possible in {o['rate'].upper()}; use one of {legal}")
         self.rx = o["dir"] == "rx"
+        self.caption = f"ISERDES 1:{o['factor']}" if self.rx else f"OSERDES {o['factor']}:1"
         self.wide = o["factor"] > 8       # cascaded: also uses the SERDES behind the partner ball
 
     def signals(self):

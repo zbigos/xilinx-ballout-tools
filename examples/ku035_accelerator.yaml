@@ -1,0 +1,16 @@
+# Accelerator card: two 72-bit DDR4 channels, PCIe x8 and two 4-lane serial links.
+title: "XCKU035: 2 x 72-bit DDR4, PCIe x8, 2 serial links x4"
+part: xcku035ffva1156
+vcco: {64: 2.5}
+
+blocks:
+  - {name: ch0, kind: dram, type: ddr4, width: 72, banks: [66, 67, 68], edge: top, sys_clk: true}
+  - {name: ch1, kind: dram, type: ddr4, width: 72, banks: [44, 45, 46], edge: bottom, sys_clk: true}
+  - {name: pcie, kind: gt, lanes: 8, quad: 224}
+  - {name: link0, kind: gt, lanes: 4, quad: 226}
+  - {name: link1, kind: gt, lanes: 4, quad: 227}
+  - name: misc
+    kind: gpio
+    std: LVCMOS25
+    banks: [64]
+    signals: {perst_n: {dir: in}, i2c_scl: {}, i2c_sda: {}, led: {count: 8, dir: out}}

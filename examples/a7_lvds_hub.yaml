@@ -1,0 +1,15 @@
+# LVDS hub: three full-duplex 8-lane links, no memory. Link b spans banks 15 and 13, because
+# bank 15 is short of balls once its configuration pins are kept free.
+title: "XC7A100T: LVDS hub, 3 full-duplex x8 links"
+part: xc7a100tfgg484
+vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5, 35: 2.5}
+
+blocks:
+  - {name: a_rx, kind: ioserdes, dir: rx, lanes: 8, std: LVDS_25, diff_term: true, bank: 16, edge: right}
+  - {name: a_tx, kind: ioserdes, dir: tx, lanes: 8, std: LVDS_25, bank: 16, edge: top}
+  - {name: b_rx, kind: ioserdes, dir: rx, lanes: 8, std: LVDS_25, diff_term: true, bank: 15, edge: right}
+  - {name: b_tx, kind: ioserdes, dir: tx, lanes: 8, std: LVDS_25, bank: 13, edge: bottom}
+  - {name: c_rx, kind: ioserdes, dir: rx, lanes: 8, std: LVDS_25, diff_term: true, bank: 35, near: A1}
+  - {name: c_tx, kind: ioserdes, dir: tx, lanes: 8, std: LVDS_25, bank: 35, near: R1}
+  - {name: qspi, kind: qspi}
+  - {name: board, kind: gpio, std: LVCMOS33, signals: {clk100: {clock: true}, led: {count: 4, dir: out}}}

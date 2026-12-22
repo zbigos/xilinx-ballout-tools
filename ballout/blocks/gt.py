@@ -30,6 +30,7 @@ class Transceivers(Block):
             raise ValueError(f"{self.name}: channels needs {self.lanes} entries")
         self.has_refclk = not o["share_refclk"] and o["refclk"] not in (None, False, "none")
         kinds = {p.io_type for p in package.pins if p.is_gt}
+        self.caption = f"{'/'.join(sorted(kinds))} x{self.lanes}"
         # Quads a reference clock reaches up or down: UG576/UG578 two, UG476 one. GTP (UG482): stay in the quad.
         self.reach = 2 if package.family != "7series" else 0 if kinds == {"GTP"} else 1
 

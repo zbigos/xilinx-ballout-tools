@@ -72,20 +72,20 @@ def _finish(args, design, pinout, write):
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         outputs.write_pinout(board, out / "pinout.csv")
-        _write_views(design, board, summ, out)
+        _write_views(design, board, summ, out, args.pairs)
         lines.append(f"wrote {out}/")
     lines.append(f"{'OK' if summ['ok'] else 'NOT LEGAL'}: {summ['errors']} error(s), {summ['warnings']} warning(s)")
     _show(args, summ, "\n".join(lines))
     return 0 if summ["ok"] else 1
 
 
-def _write_views(design, board, summ, out):
+def _write_views(design, board, summ, out, pairs):
     from .render import draw
     outputs.write_all_balls(board, out / "all_balls.csv")
     outputs.write_xdc(design, board, out / "pins.xdc")
     outputs.write_report(design, board, summ, out / "report.md")
     (out / "report.json").write_text(json.dumps(summ, indent=1) + "\n")
-    draw(design, board, out / "ballmap.png")
+    draw(design, board, out / "ballmap.png", pairs)
 
 
 def cmd_plan(args):
@@ -103,7 +103,7 @@ def cmd_render(args):
     board, out = outputs.to_board(design, pinout), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     summ = outputs.summary(design, board, check(design, pinout))
-    _write_views(design, board, summ, out)
+    _write_views(design, board, summ, out, args.pairs)
     _show(args, dict(out=str(out), ok=summ["ok"], errors=summ["errors"]), f"wrote {out}/ ({summ['errors']} error(s))")
     return 0 if summ["ok"] else 1
 
@@ -133,6 +133,10 @@ def main(argv=None):
     p.add_argument("spec"); p.add_argument("pinout")
     p = command("render", cmd_render, "rewrite XDC, report and ball map from an edited pinout")
     p.add_argument("spec"); p.add_argument("pinout"); p.add_argument("-o", "--out", default="out")
+
+    for name in ("plan", "render"):
+        sub.choices[name].add_argument("--no-pairs", dest="pairs", action="store_false",
+                                       help="do not outline differential pairs on the ball map")
 
     args = ap.parse_args(argv)
     try:

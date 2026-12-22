@@ -204,3 +204,17 @@ def test_cli_round_trip(tmp_path, capsys):
     assert main(["pins", "xc7a100tfgg484", "--bank", "35", "--clock", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)) == 8
     assert main(["banks", KU]) == 0
+
+
+def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
+    from ballout import render
+    from ballout.outputs import to_board
+    d = design_from(tmp_path, [RX, dict(name="gt", kind="gt", lanes=1), DDR3])
+    pairs = render._pairs(to_board(d, plan(d)))
+    # 4 lanes + clock, TX + RX + reference clock, 2 DQS + CK
+    assert len(pairs) == 5 + 3 + 3 and all(d.package.partner(p) == n for p, n, _ in pairs)
+    seen = []
+    monkeypatch.setattr(render, "draw", lambda *a: seen.append(a[-1]))
+    example = str(ROOT / "examples/a7_ddr3.yaml")
+    assert main(["plan", example, "-o", str(tmp_path / "o")]) == main(["plan", example, "-o", str(tmp_path / "o"), "--no-pairs"]) == 0
+    assert seen == [True, False]

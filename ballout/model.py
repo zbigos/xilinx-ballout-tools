@@ -97,6 +97,7 @@ class Block:
     `check` must not rely on `place`: it judges pinouts that were edited by hand.
     """
     kind = ""
+    caption = ""                 # second line of the label on the ball map
     options = {}                 # {option: default}; REQUIRED marks mandatory ones
 
     def __init__(self, opts, package):
