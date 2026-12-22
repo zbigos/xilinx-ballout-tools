@@ -101,6 +101,12 @@ def test_ddr4_rules(tmp_path):
     assert "DRAM_VRP_USED" in rules(d, p | {"ddr4_reset_n": vrp})
 
 
+def test_system_clock_is_drawn_apart_from_ck(tmp_path):
+    from ballout.render import _colours
+    colours = _colours(design_from(tmp_path, [DDR4], part=KU))
+    assert colours["ddr4 sys_clk in"] != colours["ddr4 addr/cmd"]
+
+
 def test_gt_rules(tmp_path):
     d = design_from(tmp_path, [dict(name="gt", kind="gt", lanes=8, quad=224)], part=KU)
     p = plan(d)
@@ -218,3 +224,10 @@ def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     example = str(ROOT / "examples/a7_ddr3.yaml")
     assert main(["plan", example, "-o", str(tmp_path / "o")]) == main(["plan", example, "-o", str(tmp_path / "o"), "--no-pairs"]) == 0
     assert seen == [True, False]
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
+def test_readme_shows_the_real_example(path):
+    readme = (ROOT / "README.md").read_text()
+    assert f"```yaml\n{path.read_text().rstrip()}\n```" in readme
+    assert f"docs/img/{path.stem}.png" in readme and (ROOT / f"docs/img/{path.stem}.png").is_file()

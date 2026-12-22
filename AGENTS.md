@@ -49,5 +49,6 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
   hand edits safe.
 - A new interface is a `Block` subclass with `signals`, `place` and `check`, registered in `blocks/__init__.py`.
 - Every rule needs a test that breaks it, an entry in `docs/rules.md` and, where possible, the AMD document it is from.
+- After changing an example or the drawing, re-run `plan` on it, copy the map to `docs/img/` and update its config in the README.
 - Run `pytest` before committing. `tests/golden_a7_ddr3.csv` is a real board: if it changes, the change is a bug unless
   you can explain it.

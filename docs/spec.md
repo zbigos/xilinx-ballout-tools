@@ -35,7 +35,7 @@ Quote ports with an index: `"ddr3_dqs_p[0]": P5`.
 | `addr_bits` | 16 / 17 | address lines. For DDR4, 17 includes WE, CAS and RAS as A14 to A16 |
 | `bg_bits` | 1 | DDR4 bank group bits: 1 for x16 chips, 2 for x8 |
 | `dm` | true | data mask |
-| `sys_clk` | false | also place the controller's differential clock |
+| `sys_clk` | false | also place the controller's differential reference clock, an input from an oscillator (not CK, which goes to the DRAM) |
 | `banks` | any | banks the interface may use |
 | `addr_bank`, `addr_lanes` | any | e.g. `34` and `[0, 1, 2]` |
 | `byte_lanes` | any | lane of each byte, byte 0 first: `[35.T3, 35.T0]` |
