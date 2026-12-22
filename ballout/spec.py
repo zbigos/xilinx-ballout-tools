@@ -85,10 +85,10 @@ def _blocks(raw, package):
         raise ValueError(f"block name(s) used twice: {twice}")
     if twice := _repeated(s.port for b in blocks for s in b.signals()):
         raise ValueError(f"port(s) defined twice: {twice}")
-    names = {b.name for b in blocks}
+    clock_owners = {b.name for b in blocks if b.kind == "gt" and b.has_refclk}
     for b in blocks:
-        if (owner := b.opt.get("share_refclk")) and owner not in names:
-            raise ValueError(f"{b.name}: share_refclk names an unknown block {owner!r}")
+        if (owner := b.opt.get("share_refclk")) and owner not in clock_owners:
+            raise ValueError(f"{b.name}: share_refclk must name a gt block with its own reference clock, not {owner!r}")
     return blocks
 
 

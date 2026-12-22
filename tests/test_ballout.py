@@ -134,6 +134,48 @@ def test_gt_shared_refclk_and_lane_order(tmp_path):
     assert check(d, p) == [] and p["a_txp[0]"] == "D7" and p["a_refclk_p"] == "F10" and "b_refclk_p" not in p
 
 
+@pytest.mark.parametrize("lock", [dict(refclk="227.0"), dict(pins={"gt_refclk_p": "P6"})], ids=["option", "lock"])
+def test_lanes_go_where_a_fixed_refclk_reaches(tmp_path, lock):
+    block = dict(name="gt", kind="gt", lanes=4) | {k: v for k, v in lock.items() if k == "refclk"}
+    d = design_from(tmp_path, [block], part=KU, pins=lock.get("pins", {}))
+    p = plan(d)
+    assert check(d, p) == [] and d.package.by_ball[p["gt_refclk_p"]].bank == 227
+
+
+@pytest.mark.parametrize("owner_quad", [224, 227])
+def test_borrowed_refclk_reaches_the_lanes_in_any_spec_order(tmp_path, owner_quad):
+    owner = dict(name="a", kind="gt", lanes=4, quad=owner_quad)
+    borrower = dict(name="b", kind="gt", lanes=8, share_refclk="a")
+    for blocks in ([owner, borrower], [borrower, owner]):
+        d = design_from(tmp_path, blocks, part=KU)
+        assert check(d, plan(d)) == []
+
+
+@pytest.mark.parametrize("owner", [
+    dict(name="a", kind="gt", lanes=1, refclk="none"),
+    dict(name="a", kind="gpio", std="LVCMOS33", signals={"led": 1}),
+])
+def test_borrowed_refclk_must_exist(tmp_path, owner):
+    with pytest.raises(ValueError, match="with its own reference clock"):
+        design_from(tmp_path, [owner, dict(name="b", kind="gt", lanes=1, share_refclk="a")])
+
+
+def test_blocks_tied_to_a_bank_go_before_loose_ones(tmp_path):
+    loose = RX | dict(name="loose", lanes=16, edge="right")
+    tied = RX | dict(name="tied", lanes=16, bank=16)
+    for blocks in ([loose, tied], [tied, loose]):
+        d = design_from(tmp_path, blocks)
+        assert check(d, plan(d)) == []
+
+
+def test_a_new_lock_overrides_both_halves_of_a_kept_pair(tmp_path):
+    first = plan(design_from(tmp_path, [RX | dict(bank=16)]))
+    assert first["rx_p[0]"] != "F13"
+    d = design_from(tmp_path, [RX | dict(bank=16)], pins={"rx_p[0]": "F13"})
+    second = plan(d, keep=first)
+    assert second["rx_n[0]"] == "F14" and check(d, second) == []
+
+
 def test_ioserdes_rules(tmp_path):
     d = design_from(tmp_path, [RX])
     p = plan(d)

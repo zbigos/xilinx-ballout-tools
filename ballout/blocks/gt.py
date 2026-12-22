@@ -64,6 +64,14 @@ class Transceivers(Block):
                 if board.ball_of.get(s.port) in site: out[i] = site[board.ball_of[s.port]]
         return out
 
+    def _refclk_quad(self, board):
+        """Quad of the reference clock if something already fixes it: a lock, the spec, or the block that owns it."""
+        if pin := board.pin(self.refclk_ports[0]):
+            return pin.bank
+        if self.has_refclk and self.opt["refclk"] != "auto":
+            return parse_site(self.opt["refclk"], "refclk")[0]
+        return None
+
     def _choose(self, board):
         """[(quad, channel)] per lane: locked ones stay, the others fill free channels of consecutive quads."""
         if self.channels: return self.channels
@@ -71,6 +79,7 @@ class Transceivers(Block):
         wanted = self.lanes - len(locked)
         if not wanted: return [locked[i] for i in range(self.lanes)]
         free = [(q, c) for q in gt for c in sorted(gt[q]["channels"]) if self._free(board, gt[q]["channels"][c])]
+        clock = self._refclk_quad(board)
         starts = [self.opt["quad"]] if self.opt["quad"] else list(gt)
         best = None
         for q0 in starts:
@@ -82,11 +91,13 @@ class Transceivers(Block):
             run = run[:wanted]
             if len(run) < wanted: continue
             quads = [q for q, _ in [*run, *locked.values()]]
+            if clock is not None and any(abs(q - clock) > self.reach for q in quads): continue
             cost = (max(quads) - min(quads), sum(self.cost(gt[q]["channels"][c]["txp"]) for q, c in run))
             if best is None or cost < best[0]: best = (cost, run)
         if not best:
             raise PlanError(f"{self.name}: no {wanted} free channels in consecutive quads"
-                            + (f" from quad {self.opt['quad']}" if self.opt["quad"] else ""))
+                            + (f" from quad {self.opt['quad']}" if self.opt["quad"] else "")
+                            + (f" within reach of the reference clock in quad {clock}" if clock is not None else ""))
         rest = iter(best[1])
         return [locked.get(i) or next(rest) for i in range(self.lanes)]
 
