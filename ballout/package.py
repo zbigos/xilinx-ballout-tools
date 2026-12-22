@@ -82,7 +82,8 @@ class Package:
 
     @classmethod
     def load(cls, path):
-        name, columns, records = None, None, []
+        # Some of AMD's files have no Device/Package line, so start from the file name: xczu7evfbvb900pkg.txt
+        name, columns, records = Path(path).stem.removesuffix("pkg"), None, []
         for line in Path(path).read_text().splitlines():
             t = line.split()
             if line.startswith("Device/Package"):
@@ -93,7 +94,7 @@ class Package:
             elif columns and len(t) == len(columns) and BALL.fullmatch(t[0]):
                 r = dict(zip(columns, t))
                 records.append((r["Pin"], r["Pin Name"], int(r["Bank"]) if r["Bank"].isdigit() else None, r["I/O Type"]))
-        if not name or not records:
+        if not records:
             raise ValueError(f"{path} is not an AMD package pinout file (<part>pkg.txt)")
         return cls(name, records)
 

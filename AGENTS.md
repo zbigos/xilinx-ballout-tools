@@ -9,7 +9,8 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
    which side of the FPGA each connector or memory sits on. Ask the user for anything that changes the pinout and
    that you cannot find. The board side is the one people forget to mention.
 2. **Look at the part.** `ballout banks PART --json` gives bank types, sides, columns and transceiver quads.
-   If there is no package file for the part, stop and ask for it. Do not substitute a similar part.
+   If there is no package file for the part, see [Getting a package file](#getting-a-package-file). Do not substitute a
+   similar part.
 3. **Write a spec** (`docs/spec.md`). Start loose: name, kind, size, `edge`. Leave banks and lanes to the planner.
 4. **Plan.** `ballout plan spec.yaml -o out --json`. Read `findings`, and `mean_depth` / `max_depth` per block
    (ball rows from the board edge; lower escapes more easily).
@@ -18,6 +19,32 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
 6. **Refine** with `edge`, `near`, `bank`, `byte_lanes` or `pins`, one change at a time. Compare depths.
 7. **Hand over** `pins.xdc`, `ballmap.png` and `report.md`, with the open points: assumed voltages, warnings, and that
    Vivado (memory IP pin validation and I/O DRC) has not confirmed it.
+
+## Getting a package file
+
+`parts/` needs AMD's package pinout file for the exact device and package, named `<device><package>pkg.txt` in lower
+case, without speed or temperature grade: XC7A100T-2FGG484I is `xc7a100tfgg484pkg.txt`.
+
+AMD publishes one ZIP per family, holding the files of every device in it:
+
+| Family | Page to give the user |
+|---|---|
+| All families | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files.html |
+| Artix-7 | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/artix-7-package-device-pinout-files.html |
+| Kintex-7 | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/kintex-7-package-device-pinout-files.html |
+| Virtex-7 | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/virtex-7-package-device-pinout-files.html |
+| Spartan-7 | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/spartan-7-package-device-pinout-files.html |
+| Artix, Kintex, Virtex UltraScale and UltraScale+ | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/ultrascale-package-device-pinout-files.html |
+| Zynq-7000 | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/zynq-7000-package-device-pinout-files.html |
+| Zynq UltraScale+ | https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files/zynq-ultrascale-plus-package-device-pinout-files.html |
+
+1. If you cannot download it yourself, give the user the family's link and the exact file name to look for in the ZIP.
+   Ask for the `.txt`, not the `.csv`.
+2. Put the file in `parts/`, or anywhere else and set `package_file` in the spec.
+3. Run `ballout banks <device><package>` and compare the bank and quad counts with the data sheet before planning.
+
+AMD's files can carry a proprietary notice. Ask the user before committing one to a public repository.
+Versal, and families before the 7 series, are not supported.
 
 ## Changing an existing pinout
 

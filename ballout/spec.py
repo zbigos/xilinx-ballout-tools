@@ -7,6 +7,7 @@ from .blocks import KINDS
 from .model import Design
 from .package import Package
 
+DOWNLOADS = "https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files.html"
 PARTS = Path(__file__).resolve().parent.parent / "parts"
 KEYS = {"title", "part", "package_file", "vcco", "internal_vref", "avoid", "pins", "use_config_pins", "blocks"}
 
@@ -18,8 +19,8 @@ def find_package(part):
     path = PARTS / f"{part.lower()}pkg.txt"
     if not path.is_file():
         have = ", ".join(sorted(p.name[:-7] for p in PARTS.glob("*pkg.txt")))
-        raise ValueError(f"no package file for {part!r} (have: {have}). Download AMD's <part>pkg.txt into {PARTS}, "
-                         "or set package_file")
+        raise ValueError(f"no package file for {part!r} (have: {have}). Download the family's ZIP from {DOWNLOADS} "
+                         f"and copy {path.name} into {PARTS}, or point package_file at it")
     return Package.load(path)
 
 

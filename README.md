@@ -57,8 +57,10 @@ blocks:
 
 ## Parts
 
-`parts/` holds AMD's package files for the XC7A100T-FGG484 and XCKU035-FFVA1156. For another part, download its
-package file from AMD ("package pinout files"), save it as `parts/<device><package>pkg.txt`, and use that name as `part`.
+`parts/` holds AMD's package files for the XC7A100T-FGG484 and XCKU035-FFVA1156. For another part, download
+its family's ZIP from [AMD's package pinout files page](https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files.html),
+copy `<device><package>pkg.txt` into `parts/`, and use `<device><package>` as `part`. [AGENTS.md](AGENTS.md#getting-a-package-file)
+has direct links per family.
 
 ## Limits
 
