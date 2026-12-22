@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
+from . import delays
+
 BALL = re.compile(r"([A-Z]{1,2})(\d{1,2})")
 # Dual-purpose configuration functions. XADC names (AD4P) deliberately do not match.
 CONFIG_FUNC = re.compile(
@@ -70,6 +72,7 @@ class Package:
         self.by_ball = {p.ball: p for p in self.pins}
         self.rows = len(self.row_names)
         self.cols = max(p.col for p in self.pins)
+        self.delays = {}                      # {ball: (min ps, max ps)}, empty if there is no delay file
 
     def _pin(self, ball, func, bank, io_type):
         letters, col = BALL.fullmatch(ball).groups()
@@ -82,9 +85,11 @@ class Package:
 
     @classmethod
     def load(cls, path):
+        """Read a package file, plus the delays in <part>_delays.csv if that sits next to it."""
+        path = Path(path)
         # Some of AMD's files have no Device/Package line, so start from the file name: xczu7evfbvb900pkg.txt
-        name, columns, records = Path(path).stem.removesuffix("pkg"), None, []
-        for line in Path(path).read_text().splitlines():
+        name, columns, records = path.stem.removesuffix("pkg"), None, []
+        for line in path.read_text().splitlines():
             t = line.split()
             if line.startswith("Device/Package"):
                 name = t[1]
@@ -96,7 +101,11 @@ class Package:
                 records.append((r["Pin"], r["Pin Name"], int(r["Bank"]) if r["Bank"].isdigit() else None, r["I/O Type"]))
         if not records:
             raise ValueError(f"{path} is not an AMD package pinout file (<part>pkg.txt)")
-        return cls(name, records)
+        package = cls(name, records)
+        delay_file = path.with_name(f"{package.name}_delays.csv")
+        if delay_file.is_file():
+            package.delays = delays.read(delay_file, package.name)
+        return package
 
     @property
     def family(self):

@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import outputs, spec
+from . import delays, outputs, spec
 from .checks import check
 from .model import Board, PlanError
 from .planner import plan
@@ -74,6 +74,8 @@ def _finish(args, design, pinout, write):
         outputs.write_pinout(board, out / "pinout.csv")
         _write_views(design, board, summ, out, args.pairs)
         lines.append(f"wrote {out}/")
+        if not design.package.delays:
+            lines.append(f"no delays.csv: there is no parts/{design.package.name}_delays.csv")
     lines.append(f"{'OK' if summ['ok'] else 'NOT LEGAL'}: {summ['errors']} error(s), {summ['warnings']} warning(s)")
     _show(args, summ, "\n".join(lines))
     return 0 if summ["ok"] else 1
@@ -82,6 +84,8 @@ def _finish(args, design, pinout, write):
 def _write_views(design, board, summ, out, pairs):
     from .render import draw
     outputs.write_all_balls(board, out / "all_balls.csv")
+    if design.package.delays:
+        delays.write(board, out / "delays.csv")
     outputs.write_xdc(design, board, out / "pins.xdc")
     outputs.write_report(design, board, summ, out / "report.md")
     (out / "report.json").write_text(json.dumps(summ, indent=1) + "\n")

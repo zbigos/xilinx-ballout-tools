@@ -118,6 +118,7 @@ is. You can also move pins by hand in `pinout.csv`, then run `check` and `render
 | `ballmap.png`, `ballmap.pdf` | top view of the package, with a region per group and an outline around each differential pair |
 | `report.md`, `report.json` | rule findings, bank usage, and a table per interface |
 | `all_balls.csv` | every ball of the package with its net, for schematic symbols and board scripts |
+| `delays.csv` | package trace delay of every port in ps, for length matching in your layout tool or checker |
 
 The top of `report.md` for the spec above ([full report](docs/readme_report.md)):
 
@@ -253,6 +254,13 @@ The repo includes the XC7A100T-FGG484 and XCKU035-FFVA1156. To add another 7 ser
    [AGENTS.md](AGENTS.md#getting-a-package-file) has direct links per family.
 2. Copy `<device><package>pkg.txt` into `parts/`, for example `xc7k325tffg900pkg.txt`.
 3. Set `part: xc7k325tffg900`.
+4. For `delays.csv`, export the package delays from Vivado's Tcl console. AMD's ZIP doesn't include them, and the repo
+   only has them for the XC7A100T:
+
+   ```tcl
+   link_design -part xc7k325tffg900-2
+   write_csv parts/xc7k325tffg900_delays.csv
+   ```
 
 ## Limits
 

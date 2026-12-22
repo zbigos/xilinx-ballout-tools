@@ -43,6 +43,17 @@ AMD publishes one ZIP per family, holding the files of every device in it:
 2. Put the file in `parts/`, or anywhere else and set `package_file` in the spec.
 3. Run `ballout banks <device><package>` and compare the bank and quad counts with the data sheet before planning.
 
+Package delays are not in AMD's files. If the user needs `delays.csv` (length matching), ask them to run this in Vivado's
+Tcl console and put the result in `parts/`:
+
+```tcl
+link_design -part xc7k325tffg900-2
+write_csv xc7k325tffg900_delays.csv
+```
+
+`delays.csv` is an export only: `ballout` does not check lengths. Without the Vivado file it is not written. Never
+estimate delays.
+
 Versal, and families before the 7 series, are not supported.
 
 ## Changing an existing pinout

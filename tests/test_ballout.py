@@ -190,6 +190,29 @@ def test_loads_files_without_a_device_line(tmp_path):
     assert pk.bank_type(48) == "HD" and pk.by_ball["AE18"].lane_pos == 10 and list(pk.gt) == [224]
 
 
+def test_delays_are_exported(tmp_path):
+    out = tmp_path / "o"
+    assert main(["plan", str(ROOT / "examples/a7_all.yaml"), "-o", str(out)]) == 0
+    rows = {r["port"]: r for r in csv.DictReader(open(out / "delays.csv"))}
+    assert set(rows) == {r["port"] for r in csv.DictReader(open(out / "pinout.csv"))}
+    assert all(float(r["min_ps"]) <= float(r["mean_ps"]) <= float(r["max_ps"]) for r in rows.values())
+    vivado = {c[1]: c[4:6] for c in csv.reader(open(ROOT / "parts/xc7a100tfgg484_delays.csv")) if len(c) > 5}
+    clk = rows["ddr3_ck_p[0]"]
+    assert [float(clk["min_ps"]), float(clk["max_ps"])] == [float(v) for v in vivado[clk["ball"]]]
+
+
+def test_no_delay_file_means_no_delay_export(tmp_path, capsys):
+    out = tmp_path / "o"
+    assert main(["plan", str(ROOT / "examples/ku035_adc.yaml"), "-o", str(out)]) == 0
+    assert not (out / "delays.csv").exists() and "no delays.csv" in capsys.readouterr().out
+
+
+def test_delays_of_another_part_are_refused():
+    from ballout import delays
+    with pytest.raises(ValueError, match="xc7a100tfgg484-2, not xc7a35"):
+        delays.read(ROOT / "parts/xc7a100tfgg484_delays.csv", "xc7a35tfgg484")
+
+
 def test_missing_part_says_where_to_get_it():
     with pytest.raises(ValueError, match="amd.com.*xc7k325tffg900pkg.txt"): spec.find_package("xc7k325tffg900")
 
@@ -215,7 +238,7 @@ def test_cli_round_trip(tmp_path, capsys):
     example, out = str(ROOT / "examples/a7_all.yaml"), tmp_path / "o"
     assert main(["plan", example, "-o", str(out), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"]
-    assert {f.name for f in out.iterdir()} == {"pinout.csv", "all_balls.csv", "pins.xdc", "report.md", "report.json",
+    assert {f.name for f in out.iterdir()} == {"pinout.csv", "all_balls.csv", "delays.csv", "pins.xdc", "report.md", "report.json",
                                                "ballmap.png", "ballmap.pdf"}
     text = (out / "pinout.csv").read_text()
     assert main(["check", example, str(out / "pinout.csv")]) == 0
