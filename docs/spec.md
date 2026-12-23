@@ -13,7 +13,7 @@ A spec is one YAML file. Unknown keys are errors, so typos do not pass silently.
 | `internal_vref` | banks that use INTERNAL_VREF, which frees their VREF balls |
 | `avoid` | balls nothing may use |
 | `use_config_pins` | `true` lets the planner use dual-purpose configuration pins (default: keep them free) |
-| `pins` | `{port: ball}` locks. Half of a differential pair is enough |
+| `pins` | `{port: ball}` locks. Half of a differential pair is enough. They win over `--keep` |
 | `blocks` | the interfaces, below |
 
 Quote ports with an index: `"ddr3_dqs_p[0]": P5`.
@@ -36,7 +36,7 @@ Quote ports with an index: `"ddr3_dqs_p[0]": P5`.
 | `bg_bits` | 1 | DDR4 bank group bits: 1 for x16 chips, 2 for x8 |
 | `dm` | true | data mask |
 | `sys_clk` | false | also place the controller's differential reference clock, an input from an oscillator (not CK, which goes to the DRAM) |
-| `banks` | any | banks the interface may use |
+| `banks` | any | banks the interface may use; it takes up to three adjacent ones from the list |
 | `addr_bank`, `addr_lanes` | any | e.g. `34` and `[0, 1, 2]` |
 | `byte_lanes` | any | lane of each byte, byte 0 first: `[35.T3, 35.T0]` |
 | `addr_near` | automatic | `[column, row]` the address balls gather around |
@@ -53,7 +53,7 @@ Bytes are numbered along the edge from the address end, which is the fly-by orde
 | `quad` | any | first quad |
 | `channels` | in order | explicit order, lane 0 first: `["216.3", "216.2"]` |
 | `refclk` | `auto` | `"216.1"`, or `none` |
-| `share_refclk` | | name of another `gt` block whose clock this one uses |
+| `share_refclk` | | name of another `gt` block whose clock this one uses; it needs its own `refclk` |
 
 Ports: `<name>_txp[i]`, `_txn`, `_rxp`, `_rxn`, `<name>_refclk_p/n`.
 
@@ -67,14 +67,14 @@ Ports: `<name>_txp[i]`, `_txn`, `_rxp`, `_rxn`, `<name>_refclk_p/n`.
 | `diff` | true | false for single-ended lanes |
 | `diff_term` | false | internal termination on receivers; needs the nominal VCCO |
 | `clock` | true | forwarded clock with the data |
-| `clocking` | `bufio` | receivers: `bufio` keeps clock and data in one bank, `mmcm` lets data sit elsewhere |
+| `clocking` | `bufio` | receivers: `bufio` keeps clock and data in one bank, `mmcm` lets data sit elsewhere (by lock or hand edit; the planner still uses one bank) |
 | `bank` | any | |
 
 Ports: `<name>_clk_p/n`, `<name>_p[i]`, `<name>_n[i]`. Single-ended: `<name>_clk`, `<name>[i]`.
 
 ## gpio
 
-`std`, `dir` (default `inout`) and `banks` apply to the block. `signals` maps a port name to a count, or to any of
+`std`, `dir` (`in`, `out` or `inout`, the default) and `banks` apply to the block. Differential standards need `diff: true`. `signals` maps a port name to a count, or to any of
 `count`, `dir`, `std`, `clock`, `diff`, `diff_term`:
 
 ```yaml

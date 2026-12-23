@@ -1,5 +1,8 @@
 """Everything else: LEDs, UARTs, resets, oscillators, SPI, headers."""
-from ..model import REQUIRED, Block, PlanError, Signal, diff, free_pairs, pairs_of
+from typing import Any
+
+from ..model import REQUIRED, Block, Board, PlanError, Signal, diff, free_pairs, free_singles, is_count, ports_of
+from ..package import Package, Pin
 
 SIGNAL_OPTIONS = {"count", "dir", "std", "clock", "diff", "diff_term"}
 
@@ -8,46 +11,67 @@ class Gpio(Block):
     kind = "gpio"
     options = {"signals": REQUIRED, "std": None, "dir": "inout", "banks": None}
 
-    def __init__(self, opts, package):
+    def __init__(self, opts: dict[str, Any], package: Package) -> None:
         super().__init__(opts, package)
-        self._signals = []
-        for name, o in self.opt["signals"].items():
-            o = {"count": o} if isinstance(o, int) else dict(o or {})
-            if bad := set(o) - SIGNAL_OPTIONS:
-                raise ValueError(f"{self.name}.{name}: unknown option(s) {sorted(bad)}; allowed: {sorted(SIGNAL_OPTIONS)}")
-            std = o.get("std", self.opt["std"])
-            if not std: raise ValueError(f"{self.name}.{name}: set std here or on the block")
-            clock = bool(o.get("clock"))
-            kw = dict(block=self.name, role="clock" if clock else "gpio", dir=o.get("dir", "in" if clock else self.opt["dir"]),
-                      std=std, clock=clock, group=self.name, diff_term=bool(o.get("diff_term")))
-            for port in [f"{name}[{i}]" for i in range(o["count"])] if "count" in o else [name]:
-                self._signals += diff(port, **kw) if o.get("diff") else [Signal(port, **kw)]
+        if not isinstance(self.opt["signals"], dict):
+            raise ValueError(f"{self.name}: signals must map port names to options, e.g. {{led: 4}}")
+        self._signals: list[Signal] = []
+        for name, options in self.opt["signals"].items():
+            self._signals += self._parse(name, options)
 
-    def signals(self): return self._signals
+    def _parse(self, name: str, options: Any) -> list[Signal]:
+        """The Signals of one entry: a count, a mapping of options, or nothing."""
+        if options is None:
+            options = {}
+        if not isinstance(options, dict):
+            options = {"count": options}
+        if unknown := set(options) - SIGNAL_OPTIONS:
+            raise ValueError(f"{self.name}.{name}: unknown option(s) {sorted(unknown)}; "
+                             f"allowed: {sorted(SIGNAL_OPTIONS)}")
+        std = options.get("std", self.opt["std"])
+        if not std:
+            raise ValueError(f"{self.name}.{name}: set std here or on the block")
+        clock = bool(options.get("clock"))
+        common: dict[str, Any] = dict(
+            block=self.name, group=self.name, role="clock" if clock else "gpio", std=std, clock=clock,
+            dir=options.get("dir", "in" if clock else self.opt["dir"]), diff_term=bool(options.get("diff_term")))
+        ports = [name]
+        if "count" in options:
+            count = options["count"]
+            if not is_count(count):
+                raise ValueError(f"{self.name}.{name}: count must be a whole number above 0, not {count!r}")
+            ports = [f"{name}[{i}]" for i in range(count)]
+        if options.get("diff"):
+            return [s for port in ports for s in diff(port, **common)]
+        return [Signal(port, **common) for port in ports]
 
-    def place(self, board):
-        todo = [s for s in self._signals if s.port not in board.ball_of]
-        pairs, singles = pairs_of(todo)
+    def signals(self) -> list[Signal]:
+        return self._signals
+
+    def place(self, board: Board) -> None:
+        todo = ports_of(board.missing(self._signals))
         # clocks, then pairs, then the rest: most constrained first
-        for item in sorted(pairs + [(s,) for s in singles], key=lambda i: (not i[0].clock, len(i) == 1)):
-            self._place_one(board, item)
+        for port in sorted(todo, key=lambda port: (not port[0].clock, len(port) == 1)):
+            self._place_one(board, port)
 
-    def _place_one(self, board, item):
-        s = item[0]
+    def _place_one(self, board: Board, port: tuple[Signal, ...]) -> None:
+        s, is_pair = port[0], len(port) == 2
         banks = self.opt["banks"] or list(self.package.io_banks)
-        if missing := [b for b in banks if b not in self.package.io_banks]:
-            raise PlanError(f"{self.name}: no I/O bank {missing} on {self.package.name}")
-        mine = {board.pin(x.port).bank for x in self._signals if board.pin(x.port)}
-        sites = []
-        for b in banks:
-            if len(item) == 2: sites += free_pairs(board, b, item)
-            elif board.accepts(b, s): sites += [(p,) for p in self.package.io_banks[b] if board.usable(p)]
-        if s.clock: sites = [x for x in sites if x[0].clock_capable and x[0].pol == "P"]
+        if unknown := [b for b in banks if b not in self.package.io_banks]:
+            raise PlanError(f"{self.name}: no I/O bank {unknown} on {self.package.name}")
+        sites = [site for b in banks for site in (free_pairs(board, b, port) if is_pair else free_singles(board, b, s))]
+        if s.clock:
+            sites = [site for site in sites if site[0].clock_capable and site[0].pol == "P"]
         if not sites:
             raise PlanError(f"{self.name}: no free {'clock-capable ' if s.clock else ''}{s.std} "
-                            f"{'pair' if len(item) == 2 else 'ball'} for {s.port} in bank(s) {banks}")
-        fixed = board.design.vcco
-        # stay in one bank, prefer banks whose supply the board already fixes, spare clock pins
-        site = min(sites, key=lambda x: (x[0].bank not in mine if mine else False, x[0].bank not in fixed,
-                                         not s.clock and x[0].clock_capable is not None, self.cost(x[0])))
-        for sig, pin in zip(item, site): board.place(sig, pin)
+                            f"{'pair' if is_pair else 'ball'} for {s.port} in bank(s) {banks}")
+        mine = {pin.io_bank for other in self._signals if (pin := board.pin(other.port))}
+
+        def preference(site: tuple[Pin, ...]) -> tuple[bool, bool, bool, float]:
+            """Stay in one bank, prefer banks whose supply the board already fixes, spare the clock pins."""
+            pin = site[0]
+            return (bool(mine) and pin.io_bank not in mine, pin.io_bank not in board.design.vcco,
+                    not s.clock and pin.clock_capable is not None, self.cost(pin))
+
+        for signal, pin in zip(port, min(sites, key=preference)):
+            board.place(signal, pin)

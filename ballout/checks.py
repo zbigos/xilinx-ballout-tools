@@ -1,79 +1,127 @@
 """Rules that hold for every design. Interface rules live in each block's check()."""
 from collections import Counter, defaultdict
+from collections.abc import Callable
 
 from . import iostd
-from .model import Board, Finding
+from .model import Board, Design, Finding, Signal
+from .package import Pin
+
+AddFinding = Callable[..., None]       # add(level, rule, message, *ports)
 
 
-def check(design, pinout):
+def check(design: Design, pinout: dict[str, str]) -> list[Finding]:
     """Findings for {port: ball}. Judges the pinout alone, however it was produced."""
-    signals, by_ball = design.signals(), design.package.by_ball
+    board = Board.from_pinout(design, pinout)
     out = []
-    add = lambda level, rule, msg, ports=(): out.append(
-        Finding(level, rule, msg, tuple(ports), tuple(pinout[p] for p in ports if p in pinout)))
-    for port in signals.keys() - pinout.keys(): add("error", "PORT_MISSING", f"{port} has no ball", [port])
-    for port in pinout.keys() - signals.keys(): add("error", "PORT_UNKNOWN", f"{port} is not in the spec", [port])
-    for ball, n in Counter(pinout.values()).items():
-        if n > 1: add("error", "BALL_TWICE", f"{ball} is used {n} times", [p for p, b in pinout.items() if b == ball])
-    for port, ball in design.locks.items():
-        if pinout.get(port, ball) != ball: add("error", "LOCK_MOVED", f"{port} is locked to {ball} in the spec", [port])
 
-    board = Board(design)
-    for port, ball in pinout.items():
-        if port not in signals: continue
-        if ball not in by_ball: add("error", "BALL_UNKNOWN", f"{port}: {design.package.name} has no ball {ball}", [port])
-        elif ball not in board.signal_at: board.place(signals[port], by_ball[ball])
+    def add(level: str, rule: str, message: str, *ports: str) -> None:
+        out.append(Finding(level, rule, message, ports, tuple(pinout[p] for p in ports if p in pinout)))
 
-    banks = defaultdict(list)
-    for port, ball in board.ball_of.items():
-        s, p = signals[port], by_ball[ball]
-        if ball in design.avoid: add("error", "BALL_AVOIDED", f"{port} uses {ball}, which the spec says to avoid", [port])
-        if s.std:
-            if not p.is_io: add("error", "NOT_AN_IO", f"{port} is on {ball} ({p.func}), which is not a user I/O", [port])
-            else: banks[p.bank].append((s, p))
-    for bank, uses in banks.items(): _check_bank(design, bank, uses, add)
-    _check_pairs_and_clocks(design, board, banks, add)
-    for block in design.blocks: out += block.check(board)
+    _check_ports(design, pinout, add)
+    _check_balls(design, pinout, board, add)
+    _check_banks(board, add)
+    _check_pairs(board, add)
+    _check_clocks(board, add)
+    for block in design.blocks:
+        out += block.check(board)
     return sorted(out, key=lambda f: (f.level != "error", f.rule, f.message))
 
 
-def _check_bank(design, bank, uses, add):
-    kind = design.package.bank_type(bank)
+def _check_ports(design: Design, pinout: dict[str, str], add: AddFinding) -> None:
+    ports = design.signals().keys()
+    for port in ports - pinout.keys():
+        add("error", "PORT_MISSING", f"{port} has no ball", port)
+    for port in pinout.keys() - ports:
+        add("error", "PORT_UNKNOWN", f"{port} is not in the spec", port)
+    for port, ball in design.locks.items():
+        if pinout.get(port, ball) != ball:
+            add("error", "LOCK_MOVED", f"{port} is locked to {ball} in the spec", port)
+
+
+def _check_balls(design: Design, pinout: dict[str, str], board: Board, add: AddFinding) -> None:
+    for ball, n in Counter(pinout.values()).items():
+        if n > 1:
+            add("error", "BALL_TWICE", f"{ball} is used {n} times", *(p for p, b in pinout.items() if b == ball))
+    signals = design.signals()
+    for port, ball in pinout.items():
+        if port in signals and ball not in design.package.by_ball:
+            add("error", "BALL_UNKNOWN", f"{port}: {design.package.name} has no ball {ball}", port)
+    for s, pin in board.placed():
+        if pin.ball in design.avoid:
+            add("error", "BALL_AVOIDED", f"{s.port} uses {pin.ball}, which the spec says to avoid", s.port)
+        if s.std and not pin.is_io:
+            add("error", "NOT_AN_IO", f"{s.port} is on {pin.ball} ({pin.func}), which is not a user I/O", s.port)
+        if s.std and pin.is_config:
+            add("warning", "CONFIG_PIN", f"{s.port} is on {pin.ball} ({pin.func}), "
+                "which configuration may drive or sample", s.port)
+
+
+def _check_banks(board: Board, add: AddFinding) -> None:
+    banks = defaultdict(list)
+    for s, pin in board.placed():
+        if s.std and pin.is_io:
+            banks[pin.io_bank].append((s, pin))
+    for bank, uses in banks.items():
+        bank_type = board.package.bank_type(bank)
+        for s, _ in uses:
+            if not iostd.supported(s.std, bank_type, s.dir):
+                add("error", "STD_BANK_TYPE", f"{s.port}: {s.std} ({s.dir}) is not available "
+                    f"in bank {bank} ({bank_type})", s.port)
+        _check_supply(bank, bank_type, board.design.vcco.get(bank), [s for s, _ in uses], add)
+        if bank not in board.design.internal_vref:
+            _check_vref(bank, uses, add)
+
+
+def _check_supply(bank: int, bank_type: str, supply: float | None, signals: list[Signal], add: AddFinding) -> None:
+    """`supply` is the voltage the board fixes, or None."""
     needs = defaultdict(list)
-    for s, p in uses:
-        std = iostd.get(s.std)
-        if kind not in std.banks:
-            add("error", "STD_BANK_TYPE", f"{s.port}: {s.std} is not available in bank {bank} ({kind})", [s.port])
-        if s.std == "LVDS_25" and kind == "HD" and s.dir != "in":
-            add("error", "STD_BANK_TYPE", f"{s.port}: HD banks receive LVDS_25 but cannot drive it", [s.port])
+    for s in signals:
         volts = iostd.required_vcco(s.std, s.dir, s.diff_term)
-        if volts is not None: needs[volts].append(s.port)
-        if p.is_config:
-            add("warning", "CONFIG_PIN", f"{s.port} is on {p.ball} ({p.func}), which configuration may drive or sample", [s.port])
-    board_v = design.vcco.get(bank)
+        if volts is not None:
+            needs[volts].append(s.port)
+    if supply is None:
+        if len(needs) > 1:
+            listed = " and ".join(f"{volts} V" for volts in sorted(needs))
+            add("error", "VCCO", f"bank {bank} would need {listed} at once",
+                *(port for ports in needs.values() for port in ports))
+        return
+    limit = iostd.MAX_VCCO[bank_type]
+    if supply > limit:
+        add("error", "VCCO", f"bank {bank} is supplied with {supply} V, but {bank_type} banks take at most {limit} V",
+            *(s.port for s in signals))
     for volts, ports in needs.items():
-        if board_v is not None and volts != board_v:
-            add("error", "VCCO", f"bank {bank} is supplied with {board_v} V but {len(ports)} port(s) need {volts} V", ports)
-    if board_v is None and len(needs) > 1:
-        add("error", "VCCO", f"bank {bank} would need {' and '.join(f'{v} V' for v in sorted(needs))} at once",
-            [p for ports in needs.values() for p in ports])
-    # 7 series takes VREF in on ordinary balls; UltraScale has a dedicated one.
-    reads = [s for s, _ in uses if iostd.get(s.std).vref and s.dir != "out"]
-    taken = [s.port for s, p in uses if p.is_vref]
-    if reads and taken and bank not in design.internal_vref:
-        add("error", "VREF_USED", f"bank {bank} has {reads[0].std} inputs, so its VREF balls must stay free (or list it in internal_vref)", taken)
+        if volts != supply:
+            add("error", "VCCO", f"bank {bank} is supplied with {supply} V but {len(ports)} port(s) need {volts} V",
+                *ports)
 
 
-def _check_pairs_and_clocks(design, board, banks, add):
-    for uses in banks.values():
-        for s, p in uses:
-            if s.pol:
-                if p.pol != s.pol:
-                    add("error", "DIFF_POLARITY", f"{s.port} is on {p.ball} ({p.func}), not a {s.pol} ball", [s.port])
-                mate, partner = board.ball_of.get(s.mate), design.package.partner(p)
-                if s.pol == "P" and mate and (not partner or partner.ball != mate):
-                    add("error", "DIFF_PAIR", f"{s.port}/{s.mate} are on {p.ball}/{mate}, which are not a P/N pair", [s.port, s.mate])
-            if s.clock and not p.clock_capable:
-                add("error", "CLOCK_PIN", f"{s.port} is on {p.ball} ({p.func}), which is not clock-capable", [s.port])
-            elif s.clock and not s.pol and p.pol != "P":
-                add("error", "CLOCK_N_SIDE", f"{s.port} is single-ended, so it must use the P ball of a clock-capable pair, not {p.ball}", [s.port])
+def _check_vref(bank: int, uses: list[tuple[Signal, Pin]], add: AddFinding) -> None:
+    """7 series takes VREF in on ordinary balls; UltraScale has a dedicated one."""
+    readers = [s.std for s, _ in uses if iostd.get(s.std).vref and s.dir != "out"]
+    taken = [s.port for s, pin in uses if pin.is_vref]
+    if readers and taken:
+        add("error", "VREF_USED", f"bank {bank} has {readers[0]} inputs, so its VREF balls must stay free "
+            "(or list it in internal_vref)", *taken)
+
+
+def _check_pairs(board: Board, add: AddFinding) -> None:
+    for s, pin in board.placed():
+        if not s.pol or not (pin.is_io or pin.is_gt):
+            continue
+        if pin.is_io and pin.pol != s.pol:
+            add("error", "DIFF_POLARITY", f"{s.port} is on {pin.ball} ({pin.func}), not a {s.pol} ball", s.port)
+        mate = board.pin(s.mate)
+        if s.pol == "P" and mate and mate != board.package.partner(pin):
+            add("error", "DIFF_PAIR", f"{s.port}/{s.mate} are on {pin.ball}/{mate.ball}, which are not a P/N pair",
+                s.port, s.mate)
+
+
+def _check_clocks(board: Board, add: AddFinding) -> None:
+    for s, pin in board.placed():
+        if not s.clock or not pin.is_io:
+            continue
+        if not pin.clock_capable:
+            add("error", "CLOCK_PIN", f"{s.port} is on {pin.ball} ({pin.func}), which is not clock-capable", s.port)
+        elif not s.pol and pin.pol != "P":
+            add("error", "CLOCK_N_SIDE", f"{s.port} is single-ended, so it must use the P ball of a "
+                f"clock-capable pair, not {pin.ball}", s.port)
