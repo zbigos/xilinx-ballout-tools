@@ -1,6 +1,15 @@
 """Draw the ball map: top view, one marker per ball, a region per signal group, a capsule per differential pair."""
 import math
 from collections import defaultdict
+from itertools import cycle
+
+import matplotlib.pyplot as plt
+from matplotlib.colors import to_rgba
+from matplotlib.legend_handler import HandlerTuple
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch, Polygon
+
+plt.switch_backend("Agg")         # files only, no display needed
 
 PALETTE = ["#1c7ed6", "#2f9e44", "#7048e8", "#d6336c", "#0c8599", "#a16207", "#4dabf7", "#74b816", "#c2255c", "#495057",
            "#e67700", "#087f5b", "#862e9c", "#845ef7"]
@@ -8,145 +17,210 @@ ADDR, SYSCLK, CONFIG, GT, POWER = "#e8590c", "#212529", "#ae3ec9", "#9c36b5", "#
 LEGEND_COLOURS = 3
 MARKER = {"dq": "o", "dqs": "D", "dm": "s", "addr": "^", "ck": "*", "sysclk": "*", "clock": "*", "refclk": "*",
           "gt": "h", "data": "o", "gpio": "p", "config": "P", "strap": "P"}
-LABEL = {"dq": "DQ", "dqs": "DQS", "dm": "DM", "addr": "address/command", "ck": "DRAM CK (out)", "sysclk": "DRAM system clock (in)",
-         "clock": "clock", "refclk": "GT reference clock", "gt": "GT lane", "data": "SERDES lane", "gpio": "plain I/O",
-         "config": "config flash", "strap": "config strap"}
+LABEL = {"dq": "DQ", "dqs": "DQS", "dm": "DM", "addr": "address/command", "ck": "DRAM CK (out)",
+         "sysclk": "DRAM system clock (in)", "clock": "clock", "refclk": "GT reference clock", "gt": "GT lane",
+         "data": "SERDES lane", "gpio": "plain I/O", "config": "config flash", "strap": "config strap"}
+# Balls without a signal: (label, look)
+UNUSED = {
+    "vref": ("VREF ball", dict(s=60, c="white", edgecolors="red", marker="X")),
+    "io": ("free I/O", dict(s=50, facecolors="white", edgecolors="#555555")),
+    "gtfree": ("free GT", dict(s=50, facecolors="white", edgecolors=GT, marker="h")),
+    "pwr": ("power", dict(s=22, c=POWER)),
+    "gnd": ("GND", dict(s=18, c="#cccccc")),
+    "other": ("config / other", dict(s=30, c="#495057", marker="x", linewidths=1)),
+}
+SCATTERED = {"config", "strap", "gpio", "clock"}      # groups of only these roles get no region
 
 
-def _hull(points):
-    points = sorted(set(points))
-    def half(pts):
-        out = []
-        for q in pts:
-            while len(out) > 1 and ((out[-1][0] - out[-2][0]) * (q[1] - out[-2][1])
-                                    <= (out[-1][1] - out[-2][1]) * (q[0] - out[-2][0])): out.pop()
-            out.append(q)
-        return out[:-1]
-    return half(points) + half(points[::-1])
+def draw(design, board, path, pairs=True):
+    package = design.package
+    colours = _colours(design)
+    size = 0.5 * max(package.cols, package.rows) + 1
+    fig, ax = plt.subplots(figsize=(size, size))
+
+    looks = _draw_balls(ax, board, colours)
+    for bank, pins in package.io_banks.items():
+        _watermark(ax, bank, pins)
+    for quad, contents in package.gt.items():
+        _watermark(ax, quad, [p for channel in contents["channels"].values() for p in channel.values()])
+    pair_colours = _draw_pairs(ax, board, colours) if pairs else []
+    _draw_groups(ax, design, board, colours)
+
+    ax.set(xlim=(0, package.cols + 1), ylim=(package.rows + 1, 0), aspect="equal",
+           xticks=range(1, package.cols + 1), yticks=range(1, package.rows + 1))
+    ax.set_yticklabels(package.row_names)
+    ax.tick_params(labelsize=8)
+    ax.grid(alpha=0.15)
+    ax.set_title(f"{design.title or package.name}\n{package.name}, top view", fontsize=11, pad=10)
+    _draw_legend(ax, looks, pair_colours)
+    for suffix in (".png", ".pdf"):
+        fig.savefig(path.with_suffix(suffix), dpi=110, bbox_inches="tight")
+    plt.close(fig)
 
 
-def _region(pins, r=0.48):
-    return _hull([(p.col + r * math.cos(t * math.pi / 8), p.row + r * math.sin(t * math.pi / 8)) for p in pins for t in range(16)])
-
-
-def _pairs(board):
-    """[(P pin, N pin, Signal)] for every placed differential pair."""
-    return [(board.package.by_ball[ball], board.pin(s.mate), s)
-            for ball, s in board.signal_at.items() if s.pol == "P" and s.mate in board.ball_of]
+def _group(signal):
+    return signal.group or signal.block
 
 
 def _colours(design):
     """Colour per group: address and CK orange, system clock black, config purple, the rest from the palette."""
-    out, palette = {}, iter(PALETTE * 5)
+    fixed = {"addr": ADDR, "ck": ADDR, "sysclk": SYSCLK, "config": CONFIG, "strap": CONFIG}
+    out, palette = {}, cycle(PALETTE)
     for s in design.signals().values():
-        g = s.group or s.block
-        if g in out: continue
-        fixed = {"addr": ADDR, "ck": ADDR, "sysclk": SYSCLK, "config": CONFIG, "strap": CONFIG}
-        out[g] = fixed.get(s.role) or next(palette)
+        if _group(s) not in out:
+            out[_group(s)] = fixed.get(s.role) or next(palette)
     return out
 
 
-def _label_spot(pins, busy, placed, text, package):
-    """Position near the group that covers few assigned balls, no clocks and no other label."""
-    cx, cy = sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
-    w, h = 0.085 * max(map(len, text.split("\n"))) + 0.1, 0.2 * (text.count("\n") + 1) + 0.05   # half size, in balls
-    def cost(x, y):
-        hit = sum(weight for a, b, weight in busy if abs(x - a) < w + 0.2 and abs(y - b) < h + 0.2)
-        clash = sum(abs(x - a) < w + ow + 0.1 and abs(y - b) < h + oh + 0.1 for a, b, ow, oh in placed)
-        return hit + 50 * clash + 1.2 * math.hypot(x - cx, y - cy)
-    xs = [cx + i / 4 for i in range(-28, 29) if w < cx + i / 4 < package.cols + 1 - w]
-    ys = [cy + i / 4 for i in range(-28, 29) if h < cy + i / 4 < package.rows + 1 - h]
-    x, y = min(((x, y) for x in xs for y in ys), key=lambda q: cost(*q))
-    placed.append((x, y, w, h))
-    return x, y
+def _draw_balls(ax, board, colours):
+    """One marker per ball. Returns {kind of ball: every distinct look it was drawn with}, for the legend."""
+    looks = defaultdict(list)
+    for p in board.package.pins:
+        if s := board.signal_at.get(p.ball):
+            kind = s.role
+            look = dict(s=170 if MARKER[kind] == "*" else 80, c=colours[_group(s)], marker=MARKER[kind],
+                        edgecolors="black", linewidths=0.4)
+        else:
+            kind = _unused_kind(p)
+            look = UNUSED[kind][1]
+        ax.scatter(p.col, p.row, zorder=3 if s else 2, **look)
+        if look not in looks[kind]:
+            looks[kind].append(look)
+    return looks
 
 
-def draw(design, board, path, pairs=True):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.colors import to_rgba
-    from matplotlib.legend_handler import HandlerTuple
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Patch, Polygon
-
-    pk = design.package
-    colours, groups, seen = _colours(design), defaultdict(list), {}
-    size = 0.5 * max(pk.cols, pk.rows) + 1
-    fig, ax = plt.subplots(figsize=(size, size))
-
-    def dot(p, key, label, **kw):
-        ax.scatter(p.col, p.row, **kw)
-        looks = seen.setdefault(key, (label, []))[1]       # one entry per colour the marker appears in
-        if kw not in looks: looks.append(kw)
-
-    for p in pk.pins:
-        s = board.signal_at.get(p.ball)
-        if s:
-            g = s.group or s.block
-            groups[g].append(p)
-            dot(p, s.role, LABEL[s.role], s=170 if MARKER[s.role] == "*" else 80, c=colours[g], marker=MARKER[s.role],
-                edgecolors="black", linewidths=0.4, zorder=3)
-        elif p.is_vref: dot(p, "vref", "VREF ball", s=60, c="white", edgecolors="red", marker="X", zorder=2)
-        elif p.is_io: dot(p, "io", "free I/O", s=50, facecolors="white", edgecolors="#555555", zorder=2)
-        elif p.is_gt: dot(p, "gtfree", "free GT", s=50, facecolors="white", edgecolors=GT, marker="h", zorder=2)
-        elif p.func == "GND": dot(p, "gnd", "GND", s=18, c="#cccccc", zorder=2)
-        elif p.func.startswith(("VCC", "MGTAV", "MGTVCC")): dot(p, "pwr", "power", s=22, c=POWER, zorder=2)
-        else: dot(p, "other", "config / other", s=30, c="#495057", marker="x", linewidths=1, zorder=2)
-
-    for bank, pins in pk.io_banks.items(): _watermark(ax, bank, pins)
-    for quad, q in pk.gt.items(): _watermark(ax, quad, [p for c in q["channels"].values() for p in c.values()])
-    drawn = _pairs(board) if pairs else []
-    for p, n, s in drawn:
-        c = colours[s.group or s.block]
-        ax.add_patch(Polygon(_region([p, n], r=0.36), closed=True, fc=to_rgba(c, 0.38), ec=c, lw=1.6, zorder=2.5))
-
-    captions = {b.name: b.caption for b in design.blocks}
-    busy = [(pin.col, pin.row, 12 if MARKER[board.signal_at[pin.ball].role] == "*" else 2) for pins in groups.values() for pin in pins]
-    placed = []
-    for g, pins in groups.items():
-        roles = {board.signal_at[p.ball].role for p in pins}
-        if roles <= {"config", "strap", "gpio", "clock"}: continue      # scattered by nature: no region
-        addr = "addr" in roles
-        if roles != {"sysclk"}:                       # one pair: the label is enough
-            ax.add_patch(Polygon(_region(pins), closed=True, fc=colours[g], alpha=0.07 if addr else 0.14, ec=colours[g],
-                                 lw=1.8, ls="--" if addr else "-", zorder=1))
-        text = g.replace(" ", "\n", 1) + (f"\n{captions[g]}" if captions.get(g) else "")
-        x, y = _label_spot(pins, busy, placed, text, pk)
-        cx, cy = sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
-        ax.plot([x, cx], [y, cy], color=colours[g], lw=1, zorder=5)
-        ax.text(x, y, text, fontsize=9, weight="bold", ha="center", va="center", zorder=6,
-                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=colours[g], alpha=0.92, lw=1))
-
-    ax.set(xlim=(0, pk.cols + 1), ylim=(pk.rows + 1, 0), aspect="equal",
-           xticks=range(1, pk.cols + 1), yticks=range(1, pk.rows + 1))
-    ax.set_yticklabels(pk.row_names)
-    ax.tick_params(labelsize=8)
-    ax.grid(alpha=0.15)
-    ax.set_title(f"{design.title or pk.name}\n{pk.name}, top view", fontsize=11, pad=10)
-    order = [*MARKER, "vref", "io", "gtfree", "pwr", "gnd", "other"]
-    # shape = kind of signal, colour = group: show each kind in (up to LEGEND_COLOURS of) the colours it has on this map
-    handles, labels = [], []
-    for key in sorted(seen, key=order.index):
-        label, looks = seen[key]
-        handles.append(tuple(_legend_marker(Line2D, kw) for kw in looks[:LEGEND_COLOURS]))
-        labels.append(label)
-    if drawn:
-        used = list(dict.fromkeys(colours[s.group or s.block] for *_, s in drawn))
-        handles.append(tuple(Patch(fc=to_rgba(c, 0.38), ec=c, lw=1.6) for c in used[:LEGEND_COLOURS]))
-        labels.append("differential pair")
-    ax.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.03), ncol=5, frameon=False, fontsize=9,
-              handlelength=3.4, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.3)})
-    for suffix in (".png", ".pdf"): fig.savefig(path.with_suffix(suffix), dpi=110, bbox_inches="tight")
-    plt.close(fig)
-
-
-def _legend_marker(Line2D, kw):
-    face = kw.get("facecolors") or kw["c"]
-    return Line2D([], [], ls="", marker=kw.get("marker", "o"), markersize=min(kw["s"], 110) ** 0.5,
-                  markerfacecolor=face, markeredgecolor=kw.get("edgecolors", face), markeredgewidth=0.4 if "linewidths" in kw else 1)
+def _unused_kind(pin):
+    if pin.is_vref:
+        return "vref"
+    if pin.is_io:
+        return "io"
+    if pin.is_gt:
+        return "gtfree"
+    if pin.func == "GND":
+        return "gnd"
+    if pin.func.startswith(("VCC", "MGTAV", "MGTVCC")):
+        return "pwr"
+    return "other"
 
 
 def _watermark(ax, text, pins):
-    ax.text(sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins) + 0.6, str(text), fontsize=20,
-            weight="bold", ha="center", va="center", alpha=0.2, zorder=4)
+    x, y = _centre(pins)
+    ax.text(x, y + 0.6, str(text), fontsize=20, weight="bold", ha="center", va="center", alpha=0.2, zorder=4)
+
+
+def _centre(pins):
+    return sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
+
+
+def _pairs(board):
+    """[(P pin, N pin, Signal)] for every placed differential pair."""
+    return [(p, n, s) for s, p in board.placed() if s.pol == "P" and (n := board.pin(s.mate))]
+
+
+def _pair_style(colour):
+    return dict(fc=to_rgba(colour, 0.38), ec=colour, lw=1.6)
+
+
+def _draw_pairs(ax, board, colours):
+    """A capsule around each differential pair. Returns the colours used."""
+    used = []
+    for p, n, s in _pairs(board):
+        colour = colours[_group(s)]
+        ax.add_patch(Polygon(_region([p, n], r=0.36), closed=True, zorder=2.5, **_pair_style(colour)))
+        if colour not in used:
+            used.append(colour)
+    return used
+
+
+def _draw_groups(ax, design, board, colours):
+    """A region and a label for every group of balls that belong together."""
+    captions = {b.name: b.caption for b in design.blocks}
+    groups = defaultdict(list)
+    for p in design.package.pins:
+        if s := board.signal_at.get(p.ball):
+            groups[_group(s)].append((s.role, p))
+    # what a label should not cover, clocks least of all
+    busy = [(p.col, p.row, 12 if MARKER[role] == "*" else 2) for members in groups.values() for role, p in members]
+    labels = []
+    for group, members in groups.items():
+        roles, pins = {role for role, _ in members}, [p for _, p in members]
+        if roles <= SCATTERED:
+            continue
+        colour, is_addr = colours[group], "addr" in roles
+        if roles != {"sysclk"}:                       # one pair: the label is enough
+            ax.add_patch(Polygon(_region(pins), closed=True, fc=colour, ec=colour, alpha=0.07 if is_addr else 0.14,
+                                 lw=1.8, ls="--" if is_addr else "-", zorder=1))
+        text = group.replace(" ", "\n", 1)
+        if captions.get(group):
+            text += f"\n{captions[group]}"
+        x, y = _label_spot(pins, busy, labels, text, design.package)
+        cx, cy = _centre(pins)
+        ax.plot([x, cx], [y, cy], color=colour, lw=1, zorder=5)
+        ax.text(x, y, text, fontsize=9, weight="bold", ha="center", va="center", zorder=6,
+                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=colour, alpha=0.92, lw=1))
+
+
+def _region(pins, r=0.48):
+    """Outline around circles of radius r on these balls."""
+    circle = [(r * math.cos(t * math.pi / 8), r * math.sin(t * math.pi / 8)) for t in range(16)]
+    return _hull([(p.col + dx, p.row + dy) for p in pins for dx, dy in circle])
+
+
+def _hull(points):
+    """Convex hull (Andrew's monotone chain)."""
+    points = sorted(set(points))
+    return _half_hull(points) + _half_hull(points[::-1])
+
+
+def _half_hull(points):
+    out = []
+    for x, y in points:
+        while len(out) > 1:
+            (x0, y0), (x1, y1) = out[-2:]
+            if (x1 - x0) * (y - y0) > (y1 - y0) * (x - x0):
+                break
+            out.pop()
+        out.append((x, y))
+    return out[:-1]
+
+
+def _label_spot(pins, busy, labels, text, package):
+    """Position near the group that covers few assigned balls, no clocks and no other label. Adds itself to labels."""
+    cx, cy = _centre(pins)
+    lines = text.split("\n")
+    w, h = 0.085 * max(map(len, lines)) + 0.1, 0.2 * len(lines) + 0.05      # half size, in balls
+
+    def cost(spot):
+        x, y = spot
+        covered = sum(weight for a, b, weight in busy if abs(x - a) < w + 0.2 and abs(y - b) < h + 0.2)
+        clashes = sum(abs(x - a) < w + ow + 0.1 and abs(y - b) < h + oh + 0.1 for a, b, ow, oh in labels)
+        return covered + 50 * clashes + 1.2 * math.hypot(x - cx, y - cy)
+
+    offsets = [i / 4 for i in range(-28, 29)]
+    xs = [cx + d for d in offsets if w < cx + d < package.cols + 1 - w]
+    ys = [cy + d for d in offsets if h < cy + d < package.rows + 1 - h]
+    x, y = min(((x, y) for x in xs for y in ys), key=cost)
+    labels.append((x, y, w, h))
+    return x, y
+
+
+def _draw_legend(ax, looks, pair_colours):
+    """Shape is the kind of signal, colour the group: show each kind in up to LEGEND_COLOURS of its colours."""
+    names = LABEL | {kind: label for kind, (label, _) in UNUSED.items()}
+    handles, labels = [], []
+    for kind in [*MARKER, *UNUSED]:
+        if kind in looks:
+            handles.append(tuple(_legend_marker(look) for look in looks[kind][:LEGEND_COLOURS]))
+            labels.append(names[kind])
+    if pair_colours:
+        handles.append(tuple(Patch(**_pair_style(colour)) for colour in pair_colours[:LEGEND_COLOURS]))
+        labels.append("differential pair")
+    ax.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.03), ncol=5, frameon=False, fontsize=9,
+              handlelength=3.4, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.3)})
+
+
+def _legend_marker(look):
+    face = look.get("facecolors") or look["c"]
+    return Line2D([], [], ls="", marker=look.get("marker", "o"), markersize=min(look["s"], 110) ** 0.5,
+                  markerfacecolor=face, markeredgecolor=look.get("edgecolors", face),
+                  markeredgewidth=0.4 if "linewidths" in look else 1)

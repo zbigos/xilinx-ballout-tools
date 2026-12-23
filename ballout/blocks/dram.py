@@ -168,7 +168,8 @@ class Dram(Block):
             raise PlanError(f"{self.name}: no set of adjacent banks has room for {self.nbytes} byte lane(s) plus "
                             f"{n_addr} address/control balls in one bank{hint}")
         _, picked, addr_bank, addr_lanes = best
-        self._sort_from_address(picked, self._edge([*picked, *fixed.values()]), self._addr_pins(board, addr_bank, addr_lanes))
+        edge = self._edge([*picked, *fixed.values()])
+        self._sort_from_address(picked, edge, self._addr_pins(board, addr_bank, addr_lanes))
         chosen = fixed | dict(zip(loose, picked))
         return [chosen[k] for k in range(self.nbytes)], addr_bank, addr_lanes
 

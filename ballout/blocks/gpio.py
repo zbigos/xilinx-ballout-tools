@@ -45,8 +45,9 @@ class Gpio(Block):
         return self._signals
 
     def place(self, board):
+        todo = ports_of(board.missing(self._signals))
         # clocks, then pairs, then the rest: most constrained first
-        for port in sorted(ports_of(board.missing(self._signals)), key=lambda port: (not port[0].clock, len(port) == 1)):
+        for port in sorted(todo, key=lambda port: (not port[0].clock, len(port) == 1)):
             self._place_one(board, port)
 
     def _place_one(self, board, port):

@@ -48,8 +48,8 @@ def _check_balls(design, pinout, board, add):
         if s.std and not pin.is_io:
             add("error", "NOT_AN_IO", f"{s.port} is on {pin.ball} ({pin.func}), which is not a user I/O", s.port)
         if s.std and pin.is_config:
-            add("warning", "CONFIG_PIN", f"{s.port} is on {pin.ball} ({pin.func}), which configuration may drive or sample",
-                s.port)
+            add("warning", "CONFIG_PIN", f"{s.port} is on {pin.ball} ({pin.func}), "
+                "which configuration may drive or sample", s.port)
 
 
 def _check_banks(board, add):
@@ -61,8 +61,8 @@ def _check_banks(board, add):
         bank_type = board.package.bank_type(bank)
         for s, _ in uses:
             if not iostd.supported(s.std, bank_type, s.dir):
-                add("error", "STD_BANK_TYPE", f"{s.port}: {s.std} ({s.dir}) is not available in bank {bank} ({bank_type})",
-                    s.port)
+                add("error", "STD_BANK_TYPE", f"{s.port}: {s.std} ({s.dir}) is not available "
+                    f"in bank {bank} ({bank_type})", s.port)
         _check_supply(bank, bank_type, board.design.vcco.get(bank), [s for s, _ in uses], add)
         if bank not in board.design.internal_vref:
             _check_vref(bank, uses, add)
