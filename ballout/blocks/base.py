@@ -1,5 +1,6 @@
 """The base class of every interface type: its options, its cost function and its findings."""
 import math
+from abc import ABC, abstractmethod
 from typing import Any
 
 from ..model import Board, Finding, Signal
@@ -17,7 +18,7 @@ def is_count(value: object) -> bool:
     return type(value) is int and value > 0
 
 
-class Block:
+class Block(ABC):
     """One interface. Subclasses list their signals, place them, and check a finished pinout.
 
     `check` must not rely on `place`: it judges pinouts that were edited by hand.
@@ -59,14 +60,17 @@ class Block:
         edges = [self.opt["edge"]] if self.opt["edge"] else EDGES
         return min(pin.depth(e, self.package) for e in edges)
 
+    @abstractmethod
     def signals(self) -> list[Signal]:
-        raise NotImplementedError
+        """Every port of the interface, placed or not."""
 
+    @abstractmethod
     def place(self, board: Board) -> None:
-        raise NotImplementedError
+        """Give a ball to each signal that has none yet, or raise PlanError."""
 
+    @abstractmethod
     def check(self, board: Board) -> list[Finding]:
-        return []
+        """What breaks the rules of this interface. Abstract, so that a new block cannot pass for lack of a check."""
 
     def error(self, rule: str, message: str, *ports: str, board: Board | None = None) -> Finding:
         return self._finding("error", rule, message, ports, board)
