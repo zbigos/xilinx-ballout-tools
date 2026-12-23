@@ -75,7 +75,8 @@ def _finish(args, design, pinout, write):
         _write_views(design, board, summ, out, args.pairs)
         lines.append(f"wrote {out}/")
         if not design.package.delays:
-            lines.append(f"no delays.csv: there is no parts/{design.package.name}_delays.csv")
+            lines.append(f"no delays.csv: there is no parts/{design.package.name}_delays.csv "
+                         "(see Getting package delays in AGENTS.md)")
     lines.append(f"{'OK' if summ['ok'] else 'NOT LEGAL'}: {summ['errors']} error(s), {summ['warnings']} warning(s)")
     _show(args, summ, "\n".join(lines))
     return 0 if summ["ok"] else 1

@@ -207,6 +207,14 @@ def test_no_delay_file_means_no_delay_export(tmp_path, capsys):
     assert not (out / "delays.csv").exists() and "no delays.csv" in capsys.readouterr().out
 
 
+def test_delays_accept_ultrascale_part_names(tmp_path):
+    from ballout import delays
+    f = tmp_path / "d.csv"
+    f.write_text("#Top: x   Floorplan: y   Part: xcku035-ffva1156-2-i\n\n"
+                 "IO Bank,Pin Number,Min Trace Delay (ps),Max Trace Delay (ps)\n67,A20,100.0,102.0\n0,B1,,\n")
+    assert delays.read(f, "xcku035ffva1156") == {"A20": (100.0, 102.0)}
+
+
 def test_delays_of_another_part_are_refused():
     from ballout import delays
     with pytest.raises(ValueError, match="xc7a100tfgg484-2, not xc7a35"):

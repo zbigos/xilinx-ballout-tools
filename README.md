@@ -254,12 +254,11 @@ The repo includes the XC7A100T-FGG484 and XCKU035-FFVA1156. To add another 7 ser
    [AGENTS.md](AGENTS.md#getting-a-package-file) has direct links per family.
 2. Copy `<device><package>pkg.txt` into `parts/`, for example `xc7k325tffg900pkg.txt`.
 3. Set `part: xc7k325tffg900`.
-4. For `delays.csv`, export the package delays from Vivado's Tcl console. AMD's ZIP doesn't include them, and the repo
-   only has them for the XC7A100T:
+4. For `delays.csv`, export the package delays with Vivado. AMD's ZIP doesn't include them, and the repo only has them
+   for the XC7A100T:
 
-   ```tcl
-   link_design -part xc7k325tffg900-2
-   write_csv parts/xc7k325tffg900_delays.csv
+   ```bash
+   vivado -mode batch -nojournal -nolog -source tools/export_delays.tcl -tclargs xc7k325tffg900
    ```
 
 ## Limits

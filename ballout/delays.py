@@ -7,7 +7,8 @@ def read(path, package_name):
     """{ball: (min ps, max ps)} from the CSV that Vivado's write_csv makes for a part."""
     lines = Path(path).read_text().splitlines()
     part = next((line.split("Part:")[1].split()[0] for line in lines if line.startswith("#") and "Part:" in line), None)
-    if part and not part.lower().startswith(package_name):
+    # Vivado writes xc7a100tfgg484-2 but xcku035-ffva1156-2-i
+    if part and not part.lower().replace("-", "").startswith(package_name):
         raise ValueError(f"{path} holds delays for {part}, not {package_name}")
     rows = csv.DictReader(line for line in lines if line.strip() and not line.startswith("#"))
     low, high = "Min Trace Delay (ps)", "Max Trace Delay (ps)"
