@@ -2,8 +2,9 @@
 from collections.abc import Sequence
 from typing import Any
 
-from ..model import REQUIRED, Block, Board, Finding, PlanError, Signal, diff, free_pairs, free_singles, ports_of
+from ..model import Board, Finding, PlanError, Signal, diff, free_pairs, free_singles, ports_of
 from ..package import Package, Pin
+from .base import REQUIRED, Block
 
 # (family is 7 series, rate) -> legal serialisation factors
 FACTORS = {(True, "ddr"): (4, 6, 8, 10, 14), (True, "sdr"): (2, 3, 4, 5, 6, 7, 8),

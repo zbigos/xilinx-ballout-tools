@@ -2,8 +2,9 @@
 from functools import cached_property
 from typing import Any, NamedTuple
 
-from ..model import REQUIRED, Block, Board, Finding, PlanError, Signal, diff
+from ..model import Board, Finding, PlanError, Signal, diff
 from ..package import Package, Pin
+from .base import REQUIRED, Block
 
 LINES = ("txp", "txn", "rxp", "rxn")
 

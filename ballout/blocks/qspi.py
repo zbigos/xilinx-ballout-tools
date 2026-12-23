@@ -1,8 +1,9 @@
 """Quad SPI configuration flash on 7 series: the balls are fixed by the silicon."""
 from typing import Any
 
-from ..model import Block, Board, Finding, PlanError, Signal
+from ..model import Board, Finding, PlanError, Signal
 from ..package import Package, Pin
+from .base import Block
 
 BALLS = {"dq[0]": "D00_MOSI", "dq[1]": "D01_DIN", "dq[2]": "_D02_", "dq[3]": "_D03_", "cs_n": "FCS_B"}
 STRAPS = {"cclk": "CCLK_0", "pudc_b": "PUDC_B"}      # tied or dedicated: drawn and reserved, not in the XDC

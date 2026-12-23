@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from . import iostd
-from .model import Block, Board, Design, Finding, Signal
+from .blocks.base import Block
+from .model import Board, Design, Finding, Signal
 
 
 def read_pinout(path: str | Path) -> dict[str, str]:

@@ -1,6 +1,7 @@
 """Turn a design into {port: ball}: locks first, then blocks from least to most freedom."""
 from .blocks import PLACE_ORDER
-from .model import Block, Board, Design, PlanError, Signal
+from .blocks.base import Block
+from .model import Board, Design, PlanError, Signal
 from .package import Package
 
 # Options that tie a block to certain banks, lanes or quads.

@@ -7,8 +7,9 @@ from itertools import combinations
 from statistics import fmean as mean
 from typing import Any
 
-from ..model import REQUIRED, Block, Board, Finding, PlanError, Signal, diff, free_pairs
+from ..model import Board, Finding, PlanError, Signal, diff, free_pairs
 from ..package import Package, Pin
+from .base import REQUIRED, Block
 
 Lane = tuple[int, int | None]           # (bank, 0..3 for T0..T3), or None for a ball outside the lanes
 LaneSet = tuple[int, ...]               # lanes of one bank, e.g. (0, 1, 2)
