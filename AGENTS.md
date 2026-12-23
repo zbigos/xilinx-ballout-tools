@@ -98,12 +98,29 @@ from another part. `ballout` exports delays but does not check lengths.
 
 ## Working on this repo
 
-- `ballout/package.py` parses AMD files, `model.py` holds shared types (`Signal`, `Design`, `Board`, `Block`), `iostd.py` the
-  I/O standards, `planner.py` the placement order, `blocks/` has one file per interface,
-  `checks.py` has the rules for every design, `outputs.py` and `render.py` write files.
+- Where things are, in `ballout/`:
+
+  | File | Holds |
+  |---|---|
+  | `package.py`, `delays.py` | reading AMD's package files and Vivado's delay export |
+  | `iostd.py` | the I/O standards |
+  | `model.py` | shared types: `Signal`, `Finding`, `Design`, and `Board`, which knows what sits on each ball |
+  | `spec.py` | YAML spec to `Design` |
+  | `planner.py` | locks, `--keep` and the placement order |
+  | `checks.py` | the rules for every design |
+  | `blocks/base.py` | `Block`, the base class of every interface |
+  | `blocks/gt.py`, `ioserdes.py`, `gpio.py`, `qspi.py` | one interface each |
+  | `blocks/dram/` | `block.py` options and signals, `lanes.py` byte lanes, `planning.py` placement, `checking.py` rules |
+  | `outputs.py`, `render.py` | the files written: tables, XDC and report; the ball map |
+  | `cli.py` | the commands |
+
+- Tests are grouped the same way in `tests/`; `helpers.py` has the example blocks and shortcuts they share.
+- No Python file over 350 lines, tests included; aim for 250. `tests/test_repo.py` enforces the limit. When a file
+  outgrows it, split it by subject, as `blocks/dram/` is, rather than squeezing lines.
 - A block's `check()` must judge a pinout on its own and never call or trust `place()`. That separation is what makes
-  hand edits safe.
-- A new interface is a `Block` subclass with `signals`, `place` and `check`, registered in `blocks/__init__.py`.
+  hand edits safe. In `blocks/dram/`, `checking.py` never imports `planning.py`.
+- A new interface is a `Block` subclass with `signals`, `place` and `check`, registered in `blocks/__init__.py`. All three
+  are abstract: an interface without rules of its own says so with a `check` that returns `[]`.
 - Every rule needs a test that breaks it, an entry in `docs/rules.md` and, where possible, the AMD document it is from.
 - After changing an example or the drawing, re-run `plan` on it, copy the map to `docs/img/` and update its config in the README.
 - Keep the type hints: `mypy --strict ballout` (with `types-PyYAML`) should pass.
