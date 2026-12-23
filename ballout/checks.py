@@ -1,16 +1,20 @@
 """Rules that hold for every design. Interface rules live in each block's check()."""
 from collections import Counter, defaultdict
+from collections.abc import Callable
 
 from . import iostd
-from .model import Board, Finding
+from .model import Board, Design, Finding, Signal
+from .package import Pin
+
+AddFinding = Callable[..., None]       # add(level, rule, message, *ports)
 
 
-def check(design, pinout):
+def check(design: Design, pinout: dict[str, str]) -> list[Finding]:
     """Findings for {port: ball}. Judges the pinout alone, however it was produced."""
     board = Board.from_pinout(design, pinout)
     out = []
 
-    def add(level, rule, message, *ports):
+    def add(level: str, rule: str, message: str, *ports: str) -> None:
         out.append(Finding(level, rule, message, ports, tuple(pinout[p] for p in ports if p in pinout)))
 
     _check_ports(design, pinout, add)
@@ -23,7 +27,7 @@ def check(design, pinout):
     return sorted(out, key=lambda f: (f.level != "error", f.rule, f.message))
 
 
-def _check_ports(design, pinout, add):
+def _check_ports(design: Design, pinout: dict[str, str], add: AddFinding) -> None:
     ports = design.signals().keys()
     for port in ports - pinout.keys():
         add("error", "PORT_MISSING", f"{port} has no ball", port)
@@ -34,7 +38,7 @@ def _check_ports(design, pinout, add):
             add("error", "LOCK_MOVED", f"{port} is locked to {ball} in the spec", port)
 
 
-def _check_balls(design, pinout, board, add):
+def _check_balls(design: Design, pinout: dict[str, str], board: Board, add: AddFinding) -> None:
     for ball, n in Counter(pinout.values()).items():
         if n > 1:
             add("error", "BALL_TWICE", f"{ball} is used {n} times", *(p for p, b in pinout.items() if b == ball))
@@ -52,11 +56,11 @@ def _check_balls(design, pinout, board, add):
                 "which configuration may drive or sample", s.port)
 
 
-def _check_banks(board, add):
+def _check_banks(board: Board, add: AddFinding) -> None:
     banks = defaultdict(list)
     for s, pin in board.placed():
         if s.std and pin.is_io:
-            banks[pin.bank].append((s, pin))
+            banks[pin.io_bank].append((s, pin))
     for bank, uses in banks.items():
         bank_type = board.package.bank_type(bank)
         for s, _ in uses:
@@ -68,7 +72,7 @@ def _check_banks(board, add):
             _check_vref(bank, uses, add)
 
 
-def _check_supply(bank, bank_type, supply, signals, add):
+def _check_supply(bank: int, bank_type: str, supply: float | None, signals: list[Signal], add: AddFinding) -> None:
     """`supply` is the voltage the board fixes, or None."""
     needs = defaultdict(list)
     for s in signals:
@@ -77,8 +81,9 @@ def _check_supply(bank, bank_type, supply, signals, add):
             needs[volts].append(s.port)
     if supply is None:
         if len(needs) > 1:
-            volts = " and ".join(f"{v} V" for v in sorted(needs))
-            add("error", "VCCO", f"bank {bank} would need {volts} at once", *(p for ports in needs.values() for p in ports))
+            listed = " and ".join(f"{volts} V" for volts in sorted(needs))
+            add("error", "VCCO", f"bank {bank} would need {listed} at once",
+                *(port for ports in needs.values() for port in ports))
         return
     limit = iostd.MAX_VCCO[bank_type]
     if supply > limit:
@@ -86,10 +91,11 @@ def _check_supply(bank, bank_type, supply, signals, add):
             *(s.port for s in signals))
     for volts, ports in needs.items():
         if volts != supply:
-            add("error", "VCCO", f"bank {bank} is supplied with {supply} V but {len(ports)} port(s) need {volts} V", *ports)
+            add("error", "VCCO", f"bank {bank} is supplied with {supply} V but {len(ports)} port(s) need {volts} V",
+                *ports)
 
 
-def _check_vref(bank, uses, add):
+def _check_vref(bank: int, uses: list[tuple[Signal, Pin]], add: AddFinding) -> None:
     """7 series takes VREF in on ordinary balls; UltraScale has a dedicated one."""
     readers = [s.std for s, _ in uses if iostd.get(s.std).vref and s.dir != "out"]
     taken = [s.port for s, pin in uses if pin.is_vref]
@@ -98,7 +104,7 @@ def _check_vref(bank, uses, add):
             "(or list it in internal_vref)", *taken)
 
 
-def _check_pairs(board, add):
+def _check_pairs(board: Board, add: AddFinding) -> None:
     for s, pin in board.placed():
         if not s.pol or not (pin.is_io or pin.is_gt):
             continue
@@ -110,12 +116,12 @@ def _check_pairs(board, add):
                 s.port, s.mate)
 
 
-def _check_clocks(board, add):
+def _check_clocks(board: Board, add: AddFinding) -> None:
     for s, pin in board.placed():
         if not s.clock or not pin.is_io:
             continue
         if not pin.clock_capable:
             add("error", "CLOCK_PIN", f"{s.port} is on {pin.ball} ({pin.func}), which is not clock-capable", s.port)
         elif not s.pol and pin.pol != "P":
-            add("error", "CLOCK_N_SIDE", f"{s.port} is single-ended, so it must use the P ball of a clock-capable pair, "
-                f"not {pin.ball}", s.port)
+            add("error", "CLOCK_N_SIDE", f"{s.port} is single-ended, so it must use the P ball of a "
+                f"clock-capable pair, not {pin.ball}", s.port)

@@ -1,12 +1,21 @@
 """Serial transceivers: GTP / GTX / GTH / GTY lanes and their reference clock."""
 from functools import cached_property
+from typing import Any, NamedTuple
 
-from ..model import REQUIRED, Block, PlanError, diff
+from ..model import REQUIRED, Block, Board, Finding, PlanError, Signal, diff
+from ..package import Package, Pin
 
 LINES = ("txp", "txn", "rxp", "rxn")
 
 
-def parse_site(text, what):
+class Site(NamedTuple):
+    """What a transceiver ball is."""
+    quad: int
+    number: int                   # channel or reference clock number
+    line: str                     # one of LINES, refclkp or refclkn
+
+
+def parse_site(text: object, what: str) -> tuple[int, int]:
     quad, _, index = str(text).partition(".")
     if not (quad.isdigit() and index.isdigit()):
         raise ValueError(f"{what} {text!r}: write it as QUAD.INDEX, e.g. 216.0")
@@ -23,7 +32,7 @@ class Transceivers(Block):
         "share_refclk": None,     # name of another gt block whose reference clock this one uses
     }
 
-    def __init__(self, opts, package):
+    def __init__(self, opts: dict[str, Any], package: Package) -> None:
         super().__init__(opts, package)
         if not package.gt:
             raise ValueError(f"{self.name}: {package.name} has no transceivers")
@@ -42,30 +51,31 @@ class Transceivers(Block):
 
     # ---------------------------------------------------------------- signals
     @property
-    def refclk_ports(self):
+    def refclk_ports(self) -> tuple[str, str]:
         owner = self.opt["share_refclk"] or self.name
         return f"{owner}_refclk_p", f"{owner}_refclk_n"
 
-    def lane_signals(self, i):
+    def lane_signals(self, i: int) -> list[Signal]:
         """[TXP, TXN, RXP, RXN], in the order of LINES."""
-        common = dict(block=self.name, role="gt", group=self.name, suffix=("p", "n"))
+        common: dict[str, Any] = dict(block=self.name, role="gt", group=self.name, suffix=("p", "n"))
         return (diff(f"{self.name}_tx[{i}]", dir="out", **common)
                 + diff(f"{self.name}_rx[{i}]", dir="in", **common))
 
-    def refclk_signals(self):
+    def refclk_signals(self) -> list[Signal]:
         if not self.has_refclk:
             return []
         return diff(f"{self.name}_refclk", block=self.name, role="refclk", dir="in", group=self.name)
 
-    def signals(self):
+    def signals(self) -> list[Signal]:
         return [s for i in range(self.lanes) for s in self.lane_signals(i)] + self.refclk_signals()
 
     # --------------------------------------------------------------- planning
-    def place(self, board):
+    def place(self, board: Board) -> None:
+        gt = self.package.gt
         lanes = [self.lane_signals(i) for i in range(self.lanes)]
         if any(board.missing(lane) for lane in lanes):
             for (quad, channel), lane in zip(self._choose_channels(board), lanes):
-                pins = self.package.gt.get(quad, {}).get("channels", {}).get(channel)
+                pins = gt[quad].channels.get(channel) if quad in gt else None
                 if not pins:
                     raise PlanError(f"{self.name}: channel {quad}.{channel} does not exist on {self.package.name}")
                 for line, s in zip(LINES, lane):
@@ -74,7 +84,7 @@ class Transceivers(Block):
         if board.missing(self.refclk_signals()):
             self._place_refclk(board)
 
-    def _choose_channels(self, board):
+    def _choose_channels(self, board: Board) -> list[tuple[int, int]]:
         """[(quad, channel)] per lane: locked ones stay, the others fill free channels of consecutive quads."""
         if self.channels:
             return self.channels
@@ -93,63 +103,63 @@ class Transceivers(Block):
             quads = [quad for quad, _ in [*run, *locked.values()]]
             if clock is not None and any(abs(quad - clock) > self.reach for quad in quads):
                 continue
-            cost = (max(quads) - min(quads), sum(self.cost(gt[q]["channels"][c]["txp"]) for q, c in run))
+            cost = (max(quads) - min(quads), sum(self.cost(gt[q].channels[c]["txp"]) for q, c in run))
             if best is None or cost < best[0]:
                 best = (cost, run)
         if best is None:
-            start = f" from quad {first_quad}" if first_quad else ""
+            first = f" from quad {first_quad}" if first_quad else ""
             near = f" within reach of the reference clock in quad {clock}" if clock is not None else ""
-            raise PlanError(f"{self.name}: no {wanted} free channels in consecutive quads{start}{near}")
-        run = iter(best[1])
-        return [locked.get(i) or next(run) for i in range(self.lanes)]
+            raise PlanError(f"{self.name}: no {wanted} free channels in consecutive quads{first}{near}")
+        chosen = iter(best[1])
+        return [locked.get(i) or next(chosen) for i in range(self.lanes)]
 
-    def _free_channels(self, board, quad):
+    def _free_channels(self, board: Board, quad: int) -> list[tuple[int, int]]:
         """[(quad, channel)] nobody uses, in this quad and the ones that follow without a gap."""
         out = []
         while quad in self.package.gt:
-            channels = self.package.gt[quad]["channels"]
+            channels = self.package.gt[quad].channels
             out += [(quad, c) for c in sorted(channels) if self._is_free(board, channels[c])]
             quad += 1
         return out
 
-    def _is_free(self, board, pins):
+    def _is_free(self, board: Board, pins: dict[str, Pin]) -> bool:
         return all(p.ball not in board.signal_at and p.ball not in board.design.avoid for p in pins.values())
 
-    def _locked_channels(self, board):
+    def _locked_channels(self, board: Board) -> dict[int, tuple[int, int]]:
         """{lane: (quad, channel)} dictated by locked balls."""
         out = {}
         for i in range(self.lanes):
             for s in self.lane_signals(i):
-                quad, channel, line = self._site(board, s.port)
-                if line in LINES:
-                    out[i] = (quad, channel)
+                site = self._site(board, s.port)
+                if site and site.line in LINES:
+                    out[i] = (site.quad, site.number)
         return out
 
-    def _fixed_refclk_quad(self, board):
+    def _fixed_refclk_quad(self, board: Board) -> int | None:
         """Quad of the reference clock if something already fixes it: a lock, the spec, or the block that owns it."""
         if pin := board.pin(self.refclk_ports[0]):
-            return pin.bank
+            return pin.io_bank
         if self.has_refclk and self.opt["refclk"] != "auto":
             return parse_site(self.opt["refclk"], "refclk")[0]
         return None
 
-    def _place_refclk(self, board):
+    def _place_refclk(self, board: Board) -> None:
         gt = self.package.gt
         if self.opt["refclk"] == "auto":
             quad, index = self._closest_refclk(board)
         else:
             quad, index = parse_site(self.opt["refclk"], "refclk")
-        pins = gt.get(quad, {}).get("refclk", {}).get(index)
+        pins = gt[quad].refclk.get(index) if quad in gt else None
         if not pins:
             raise PlanError(f"{self.name}: reference clock {quad}.{index} does not exist on {self.package.name}")
-        for s in self.refclk_signals():
-            board.place(s, pins[s.pol.lower()])
+        for s, pol in zip(self.refclk_signals(), "pn"):
+            board.place(s, pins[pol])
 
-    def _closest_refclk(self, board):
-        quads = sorted({board.pin(self.lane_signals(i)[0].port).bank for i in range(self.lanes)})
+    def _closest_refclk(self, board: Board) -> tuple[int, int]:
+        quads = sorted({pin.io_bank for i in range(self.lanes) if (pin := board.pin(self.lane_signals(i)[0].port))})
         middle = quads[len(quads) // 2]
         sites = [(abs(quad - middle), quad, index)
-                 for quad, contents in self.package.gt.items() for index, pins in contents["refclk"].items()
+                 for quad, contents in self.package.gt.items() for index, pins in contents.refclk.items()
                  if all(abs(quad - q) <= self.reach for q in quads) and self._is_free(board, pins)]
         if not sites:
             raise PlanError(f"{self.name}: no free reference clock input reaches quads {quads}")
@@ -158,48 +168,51 @@ class Transceivers(Block):
 
     # --------------------------------------------------------------- checking
     @cached_property
-    def _sites(self):
-        """{ball: (quad, index, line)}, where line is one of LINES, refclkp or refclkn."""
-        out = {}
+    def _sites(self) -> dict[str, Site]:
+        out: dict[str, Site] = {}
         for quad, contents in self.package.gt.items():
-            for index, pins in contents["channels"].items():
-                out |= {p.ball: (quad, index, line) for line, p in pins.items()}
-            for index, pins in contents["refclk"].items():
-                out |= {p.ball: (quad, index, "refclk" + pol) for pol, p in pins.items()}
+            for index, pins in contents.channels.items():
+                out |= {p.ball: Site(quad, index, line) for line, p in pins.items()}
+            for index, pins in contents.refclk.items():
+                out |= {p.ball: Site(quad, index, "refclk" + pol) for pol, p in pins.items()}
         return out
 
-    def _site(self, board, port):
-        return self._sites.get(board.ball_of.get(port), (None, None, None))
+    def _site(self, board: Board, port: str) -> Site | None:
+        """What the ball of this port is; None if it has no ball, or not a transceiver one."""
+        return self._sites.get(board.ball_of.get(port, ""))
 
-    def check(self, board):
-        out, quads = [], set()
+    def check(self, board: Board) -> list[Finding]:
+        out: list[Finding] = []
+        quads: set[int] = set()
         for i in range(self.lanes):
-            homes = set()
+            homes: set[tuple[int, int]] = set()
             for line, s in zip(LINES, self.lane_signals(i)):
                 pin = board.pin(s.port)
-                quad, channel, found = self._site(board, s.port)
-                if found == line:
-                    homes.add((quad, channel))
+                site = self._site(board, s.port)
+                if site and site.line == line:
+                    homes.add((site.quad, site.number))
                 elif pin:
                     out.append(self.error("GT_PIN", f"{s.port} is on {pin.ball} ({pin.func}), which is not a "
                                           f"{line.upper()} pin", s.port, board=board))
             if len(homes) > 1:
                 out.append(self.error("GT_LANE_SPLIT", f"lane {i} mixes channels {sorted(homes)}; "
-                                      "TX and RX share one channel", *(s.port for s in self.lane_signals(i)), board=board))
+                                      "TX and RX share one channel", *(s.port for s in self.lane_signals(i)),
+                                      board=board))
             quads |= {quad for quad, _ in homes}
         return out + self._check_refclk(board, quads)
 
-    def _check_refclk(self, board, quads):
+    def _check_refclk(self, board: Board, quads: set[int]) -> list[Finding]:
         out = []
         for port, pol in zip(self.refclk_ports, "pn"):
             pin = board.pin(port)
             if not pin:
                 continue
-            quad, _, found = self._site(board, port)
-            if found != "refclk" + pol:
+            site = self._site(board, port)
+            if not site or site.line != "refclk" + pol:
                 out.append(self.error("GT_REFCLK_PIN", f"{port} is on {pin.ball} ({pin.func}), not a MGTREFCLK "
                                       f"{pol.upper()} pin", port, board=board))
-            elif far := sorted(q for q in quads if abs(q - quad) > self.reach):
-                out.append(self.error("GT_REFCLK_REACH", f"the reference clock in quad {quad} does not reach quad(s) {far} "
+            elif far := sorted(q for q in quads if abs(q - site.quad) > self.reach):
+                out.append(self.error("GT_REFCLK_REACH", f"the reference clock in quad {site.quad} does not "
+                                      f"reach quad(s) {far} "
                                       f"(limit here: {self.reach} quad(s) away)", port, board=board))
         return out

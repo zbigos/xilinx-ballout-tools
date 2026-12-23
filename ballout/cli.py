@@ -2,7 +2,9 @@
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import outputs, spec
 from .checks import check
@@ -10,17 +12,17 @@ from .model import Board, Design, PlanError
 from .planner import plan
 
 
-def _show(args, data, text):
+def _show(args: argparse.Namespace, data: Any, text: str) -> None:
     print(json.dumps(data, indent=1) if args.json else text)
 
 
-def _table(rows, columns):
+def _table(rows: list[dict[str, Any]], columns: list[str]) -> str:
     cells = [columns] + [["" if r[c] is None else str(r[c]) for c in columns] for r in rows]
     width = [max(len(row[i]) for row in cells) for i in range(len(columns))]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, width)).rstrip() for row in cells)
 
 
-def _lookup_board(args):
+def _lookup_board(args: argparse.Namespace) -> Board:
     """The board to look things up on: a spec file or just a part name, plus --pinout if given."""
     if Path(args.target).suffix in (".yaml", ".yml"):
         design = spec.load(args.target)
@@ -31,14 +33,14 @@ def _lookup_board(args):
     return Board.from_pinout(design, outputs.read_pinout(args.pinout) if args.pinout else {})
 
 
-def cmd_banks(args):
+def cmd_banks(args: argparse.Namespace) -> int:
     board = _lookup_board(args)
     package = board.package
     banks = outputs.bank_table(board)
     quads = {}
     for quad, contents in package.gt.items():
-        channels = list(contents["channels"].values())
-        quads[quad] = dict(channels=len(channels), refclks=len(contents["refclk"]), type=channels[0]["txp"].io_type)
+        channels = list(contents.channels.values())
+        quads[quad] = dict(channels=len(channels), refclks=len(contents.refclk), type=channels[0]["txp"].io_type)
     rows = [row | dict(bank=bank, used_by=" ".join(f"{block}:{n}" for block, n in row["used_by"].items()))
             for bank, row in banks.items()]
     lines = [f"{package.name} ({package.family})",
@@ -49,7 +51,7 @@ def cmd_banks(args):
     return 0
 
 
-def cmd_pins(args):
+def cmd_pins(args: argparse.Namespace) -> int:
     board = _lookup_board(args)
     package = board.package
     wanted = {package.ball_name(ball, "--ball") for ball in args.ball or []}
@@ -69,13 +71,13 @@ def cmd_pins(args):
     return 0
 
 
-def _judge(design, pinout):
+def _judge(design: Design, pinout: dict[str, str]) -> tuple[Board, dict[str, Any]]:
     """(board, summary with findings) of a pinout."""
     board = Board.from_pinout(design, pinout)
     return board, outputs.summary(design, board, check(design, pinout))
 
 
-def _verdict(summ, wrote=None):
+def _verdict(summ: dict[str, Any], wrote: Path | None = None) -> str:
     """The findings, one line per block and the totals, for people."""
     lines = [f"{f['level']:7} {f['rule']}: {f['message']}" for f in summ["findings"]]
     lines += [f"{name}: {b['pins']} pins, banks {b['banks']}, {b['edge']} edge, mean depth {b['mean_depth']}, "
@@ -86,7 +88,7 @@ def _verdict(summ, wrote=None):
     return "\n".join(lines)
 
 
-def _write_views(design, board, summ, out, pairs):
+def _write_views(design: Design, board: Board, summ: dict[str, Any], out: Path, pairs: bool) -> None:
     """Everything that follows from the pinout, so all files except pinout.csv."""
     from .render import draw            # matplotlib is slow to import
     outputs.write_all_balls(board, out / "all_balls.csv")
@@ -96,7 +98,7 @@ def _write_views(design, board, summ, out, pairs):
     draw(design, board, out / "ballmap.png", pairs)
 
 
-def cmd_plan(args):
+def cmd_plan(args: argparse.Namespace) -> int:
     design = spec.load(args.spec)
     keep = outputs.read_pinout(args.keep) if args.keep else None
     board, summ = _judge(design, plan(design, keep))
@@ -108,13 +110,13 @@ def cmd_plan(args):
     return 0 if summ["ok"] else 1
 
 
-def cmd_check(args):
+def cmd_check(args: argparse.Namespace) -> int:
     _, summ = _judge(spec.load(args.spec), outputs.read_pinout(args.pinout))
     _show(args, summ, _verdict(summ))
     return 0 if summ["ok"] else 1
 
 
-def cmd_render(args):
+def cmd_render(args: argparse.Namespace) -> int:
     design = spec.load(args.spec)
     board, summ = _judge(design, outputs.read_pinout(args.pinout))
     out = Path(args.out)
@@ -124,12 +126,12 @@ def cmd_render(args):
     return 0 if summ["ok"] else 1
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ballout", description="Plan, check and draw AMD/Xilinx FPGA pinouts. "
                                  "Exit codes: 0 legal, 1 rule errors, 2 bad spec or no solution.")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def command(name, fn, help):
+    def command(name: str, fn: Callable[[argparse.Namespace], int], help: str) -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help)
         p.add_argument("--json", action="store_true", help="machine-readable output")
         p.set_defaults(fn=fn)
@@ -168,7 +170,7 @@ def main(argv=None):
 
     args = ap.parse_args(argv)
     try:
-        return args.fn(args)
+        return int(args.fn(args))
     except (PlanError, ValueError, OSError) as e:
         if args.json:
             print(json.dumps(dict(ok=False, error=str(e))))

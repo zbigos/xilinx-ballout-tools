@@ -1,12 +1,13 @@
 """Turn a design into {port: ball}: locks first, then blocks from least to most freedom."""
 from .blocks import PLACE_ORDER
-from .model import Board, PlanError
+from .model import Block, Board, Design, PlanError, Signal
+from .package import Package
 
 # Options that tie a block to certain banks, lanes or quads.
 SITE_OPTIONS = ("bank", "banks", "addr_bank", "byte_lanes", "quad", "channels")
 
 
-def plan(design, keep=None):
+def plan(design: Design, keep: dict[str, str] | None = None) -> dict[str, str]:
     """`keep` is an earlier {port: ball}: those ports stay put and only the rest is placed."""
     signals = design.signals()
     kept = {port: ball for port, ball in (keep or {}).items() if port in signals}
@@ -26,7 +27,7 @@ def plan(design, keep=None):
     return {port: board.ball_of[port] for port in signals}
 
 
-def _with_mates(package, signals, pinout):
+def _with_mates(package: Package, signals: dict[str, Signal], pinout: dict[str, str]) -> dict[str, str]:
     """Half of a differential pair fixes the other half."""
     out = dict(pinout)
     for port, ball in pinout.items():
@@ -39,7 +40,7 @@ def _with_mates(package, signals, pinout):
     return out
 
 
-def _freedom(block):
+def _freedom(block: Block) -> tuple[int, bool, bool]:
     """Sort key, least freedom first. A shared reference clock has to be placed before the lanes that borrow it."""
     opt = block.opt
     tied = any(opt.get(key) for key in SITE_OPTIONS) or opt.get("refclk", "auto") != "auto"

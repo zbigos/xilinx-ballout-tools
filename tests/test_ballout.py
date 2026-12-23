@@ -182,7 +182,7 @@ def test_gt_rules(tmp_path):
     p = plan(d)
     assert check(d, p) == []
     gt = d.package.gt
-    far = gt[227]["refclk"][0]
+    far = gt[227].refclk[0]
     assert "GT_REFCLK_REACH" in rules(d, p | {"gt_refclk_p": far["p"].ball, "gt_refclk_n": far["n"].ball})
     assert "GT_LANE_SPLIT" in rules(d, p | {f"gt_{l}[{i}]": p[f"gt_{l}[{1 - i}]"] for l in ("txp", "txn") for i in (0, 1)})
     assert "GT_PIN" in rules(d, p | {"gt_txp[0]": p["gt_txn[0]"], "gt_txn[0]": p["gt_txp[0]"]})
@@ -191,7 +191,7 @@ def test_gt_rules(tmp_path):
 
 def test_gt_refclk_halves_must_be_one_pair(tmp_path):
     d = design_from(tmp_path, [dict(name="gt", kind="gt", lanes=4, quad=224, refclk="224.0")], part=KU)
-    other = d.package.gt[224]["refclk"][1]["n"].ball
+    other = d.package.gt[224].refclk[1]["n"].ball
     assert "DIFF_PAIR" in rules(d, plan(d) | {"gt_refclk_n": other})
 
 

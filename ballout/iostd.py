@@ -9,7 +9,7 @@ MAX_VCCO = {HR: 3.3, HP: 1.8, HD: 3.3}
 @dataclass(frozen=True)
 class IoStandard:
     vcco: float
-    banks: tuple              # bank types that support it
+    banks: tuple[str, ...]    # bank types that support it
     diff: bool = False
     vref: float | None = None   # volts a single-ended input compares against
     free_input: bool = False  # as an input without internal termination, any VCCO is fine
@@ -38,20 +38,20 @@ STANDARDS = {
 }
 
 
-def get(name):
+def get(name: str | None) -> IoStandard:
     if name not in STANDARDS:
         raise ValueError(f"unknown I/O standard {name!r}; known: {', '.join(sorted(STANDARDS))}")
     return STANDARDS[name]
 
 
-def supported(name, bank_type, direction):
+def supported(name: str | None, bank_type: str, direction: str) -> bool:
     """Whether a bank of this type offers the standard in this direction."""
     if name == "LVDS_25" and bank_type == HD:
         return direction == "in"         # HD banks have no LVDS driver
     return bank_type in get(name).banks
 
 
-def required_vcco(name, direction, diff_term=False):
+def required_vcco(name: str | None, direction: str, diff_term: bool = False) -> float | None:
     """VCCO the bank must have for this port, or None if any will do."""
     std = get(name)
     if direction == "in" and std.free_input and not diff_term:

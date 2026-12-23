@@ -2,10 +2,17 @@
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from itertools import combinations
 from statistics import fmean as mean
+from typing import Any
 
-from ..model import REQUIRED, Block, PlanError, Signal, diff, free_pairs
+from ..model import REQUIRED, Block, Board, Finding, PlanError, Signal, diff, free_pairs
+from ..package import Package, Pin
+
+Lane = tuple[int, int | None]           # (bank, 0..3 for T0..T3), or None for a ball outside the lanes
+LaneSet = tuple[int, ...]               # lanes of one bank, e.g. (0, 1, 2)
+Report = Callable[..., None]            # err(rule, message, *ports)
 
 TYPES = {           # data standard, address standard, families
     "ddr3": ("SSTL15", "SSTL15", ("7series",)),
@@ -19,22 +26,22 @@ LANE_ROLES = ("dq", "dqs", "dm", "ck", "addr")      # tied to the memory control
 BYTE_BALLS = 11                                     # DQ, DQS and DM: how much a byte weighs against the address bus
 
 
-def parse_lane(text):
+def parse_lane(text: object) -> Lane:
     m = re.fullmatch(r"(\d+)[./ ]?T([0-3])", str(text))
     if not m:
         raise ValueError(f"byte lane {text!r}: write it as BANK.T#, e.g. 35.T0")
     return int(m[1]), int(m[2])
 
 
-def lane_name(lane):
+def lane_name(lane: Lane) -> str:
     return f"{lane[0]}.T{lane[1]}"
 
 
-def mean_along(pins, edge):
+def mean_along(pins: list[Pin], edge: str) -> float:
     return mean(p.along(edge) for p in pins)
 
 
-def is_reset(signal):
+def is_reset(signal: Signal) -> bool:
     """reset_n is slow and static, so it may leave the address bank."""
     return signal.port.endswith("reset_n")
 
@@ -52,7 +59,7 @@ class Dram(Block):
         "dci_cascade": False, "prefix": None,
     }
 
-    def __init__(self, opts, package):
+    def __init__(self, opts: dict[str, Any], package: Package) -> None:
         super().__init__(opts, package)
         o = self.opt
         if o["type"] not in TYPES:
@@ -73,8 +80,8 @@ class Dram(Block):
             raise ValueError(f"{self.name}: addr_near must be [column, row]")
 
     # ---------------------------------------------------------------- signals
-    def byte_signals(self, k):
-        common = dict(block=self.name, group=f"{self.name} byte {k}")
+    def byte_signals(self, k: int) -> list[Signal]:
+        common: dict[str, Any] = dict(block=self.name, group=f"{self.name} byte {k}")
         out = diff(f"{self.prefix}dqs[{k}]", self.diff_suffix, role="dqs", dir="inout",
                    std="DIFF_" + self.data_std, **common)
         out += [Signal(f"{self.prefix}dq[{8 * k + i}]", role="dq", dir="inout", std=self.data_std, **common)
@@ -84,29 +91,29 @@ class Dram(Block):
             out.append(Signal(f"{self.prefix}{name}[{k}]", role="dm", dir=direction, std=self.data_std, **common))
         return out
 
-    def addr_signals(self):
+    def addr_signals(self) -> list[Signal]:
         names = [f"{'adr' if self.ddr4 else 'addr'}[{i}]" for i in range(self.addr_bits)]
         if self.ddr4:
             names += ["ba[0]", "ba[1]"] + [f"bg[{i}]" for i in range(self.opt["bg_bits"])] + ["act_n"]
         else:
             names += ["ba[0]", "ba[1]", "ba[2]", "ras_n", "cas_n", "we_n"]
         names += ["cs_n[0]", "odt[0]", "cke[0]", "reset_n"]
-        common = dict(block=self.name, dir="out", group=f"{self.name} addr/cmd")
+        common: dict[str, Any] = dict(block=self.name, dir="out", group=f"{self.name} addr/cmd")
         ck = diff(f"{self.prefix}ck[0]", self.diff_suffix, role="ck", std="DIFF_" + self.addr_std, **common)
         return ck + [Signal(self.prefix + name, role="addr", std=self.addr_std, **common) for name in names]
 
-    def clock_signals(self):
+    def clock_signals(self) -> list[Signal]:
         if not self.opt["sys_clk"]:
             return []
         return diff(f"{self.name}_sys_clk", block=self.name, role="sysclk", dir="in", std="DIFF_" + self.addr_std,
                     clock=True, group=f"{self.name} sys_clk in")
 
-    def signals(self):
+    def signals(self) -> list[Signal]:
         data = [s for k in range(self.nbytes) for s in self.byte_signals(k)]
         return data + self.addr_signals() + self.clock_signals()
 
     # --------------------------------------------------------------- planning
-    def place(self, board):
+    def place(self, board: Board) -> None:
         if not board.missing(self.signals()):
             return
         byte_lanes, addr_bank, addr_lanes = self._choose_lanes(board)
@@ -120,27 +127,27 @@ class Dram(Block):
         self._place_clock(board, addr_bank, addr_lanes)
         self._place_addr(board, addr_bank, addr_lanes, edge, toward)
 
-    def _free(self, board, lane):
+    def _free(self, board: Board, lane: Lane) -> list[Pin]:
         """Balls of a lane that this interface may still take. A lane serves one memory controller only."""
         if self._other_drams(board, lane):
             return []
         return [p for p in self.package.lane(*lane) if board.usable(p)]
 
-    def _other_drams(self, board, lane):
+    def _other_drams(self, board: Board, lane: Lane) -> set[str]:
         """Names of other DRAM blocks with a signal in this lane."""
         there = [board.signal_at[p.ball] for p in self.package.lane(*lane) if p.ball in board.signal_at]
         return {s.block for s in there if s.block != self.name and s.role in LANE_ROLES and not is_reset(s)}
 
-    def _addr_pins(self, board, bank, lanes):
+    def _addr_pins(self, board: Board, bank: int, lanes: LaneSet) -> list[Pin]:
         """Balls for the address block: those it already holds and the free ones of its lanes."""
         held = [pin for s in self.addr_signals() if (pin := board.pin(s.port))]
         return held + [p for t in lanes for p in self._free(board, (bank, t))]
 
-    def _choose_lanes(self, board):
+    def _choose_lanes(self, board: Board) -> tuple[list[Lane], int, LaneSet]:
         """(byte lanes in byte order, address bank, address lanes) with the lowest total ball cost."""
         fixed = self._fixed_lanes(board)
         loose = [k for k in range(self.nbytes) if k not in fixed]
-        lanes = [(bank, t) for bank in self.package.io_banks for t in range(4)]
+        lanes: list[Lane] = [(bank, t) for bank in self.package.io_banks for t in range(4)]
         usable = [lane for lane in lanes
                   if loose and lane not in fixed.values() and self._fits_byte(board, lane, loose[0])]
         usable.sort(key=self._lane_cost)
@@ -173,25 +180,25 @@ class Dram(Block):
         chosen = fixed | dict(zip(loose, picked))
         return [chosen[k] for k in range(self.nbytes)], addr_bank, addr_lanes
 
-    def _fixed_lanes(self, board):
+    def _fixed_lanes(self, board: Board) -> dict[int, Lane]:
         """{byte: lane} dictated by the byte_lanes option or by balls the byte already holds."""
         out = {k: parse_lane(text) for k, text in enumerate(self.opt["byte_lanes"] or [])}
         for k in range(self.nbytes):
             for s in self.byte_signals(k):
                 if pin := board.pin(s.port):
-                    out[k] = (pin.bank, pin.lane)
+                    out[k] = (pin.io_bank, pin.lane)
         return out
 
-    def _started_addr_lanes(self, board, data_lanes):
+    def _started_addr_lanes(self, board: Board, data_lanes: dict[int, Lane]) -> set[Lane]:
         """Lanes that already hold address balls. A ball on N1 or N12 of a data lane does not claim that lane."""
         out = set()
         for s in self.addr_signals():
             pin = board.pin(s.port)
-            if pin and not (self._may_join_data(pin) and (pin.bank, pin.lane) in data_lanes.values()):
-                out.add((pin.bank, pin.lane))
+            if pin and not (self._may_join_data(pin) and (pin.io_bank, pin.lane) in data_lanes.values()):
+                out.add((pin.io_bank, pin.lane))
         return out
 
-    def _bank_sets(self, board):
+    def _bank_sets(self, board: Board) -> list[list[int]]:
         """Candidate groups of one to three adjacent banks in one I/O column."""
         ok = [b for b in self.package.io_banks
               if board.accepts(b, self.addr_signals()[2]) and (not self.ddr4 or self.package.bank_type(b) == "HP")]
@@ -203,10 +210,10 @@ class Dram(Block):
         runs = [ok[i:i + n] for n in (1, 2, 3) for i in range(len(ok) - n + 1)]
         return [r for r in runs if r[-1] - r[0] == len(r) - 1 and len({self.package.column(b) for b in r}) == 1]
 
-    def _addr_choices(self, board, banks, started):
+    def _addr_choices(self, board: Board, banks: list[int], started: set[Lane]) -> list[tuple[int, LaneSet]]:
         """[(bank, lanes)] with room for the address signals that still need a ball."""
         todo = board.missing(self.addr_signals())
-        held = {pin.bank for s in self.addr_signals() if not is_reset(s) and (pin := board.pin(s.port))}
+        held = {pin.io_bank for s in self.addr_signals() if not is_reset(s) and (pin := board.pin(s.port))}
         out = []
         for bank in banks:
             if len(banks) == 3 and bank != banks[1]:
@@ -218,13 +225,13 @@ class Dram(Block):
                     out.append((bank, lanes))
         return out
 
-    def _addr_lane_sets(self, bank, started):
+    def _addr_lane_sets(self, bank: int, started: set[Lane]) -> list[LaneSet]:
         if wanted := self.opt["addr_lanes"]:
             return [tuple(sorted(wanted))]
         sets = [lanes for n in (1, 2, 3, 4) for lanes in combinations(range(4), n)]
         return [lanes for lanes in sets if {t for b, t in started if b == bank} <= set(lanes)]
 
-    def _fits_byte(self, board, lane, k):
+    def _fits_byte(self, board: Board, lane: Lane, k: int) -> bool:
         todo = Counter(s.role for s in board.missing(self.byte_signals(k)))
         free = self._free(board, lane)
         if self.ddr4:
@@ -232,23 +239,26 @@ class Dram(Block):
         strobes = sum(p.is_dqs for p in free)
         return todo["dqs"] <= strobes and todo["dq"] + todo["dm"] <= len(free) - strobes
 
-    def _lane_cost(self, lane):
+    def _lane_cost(self, lane: Lane) -> float:
         return mean(self.cost(p) for p in self.package.lane(*lane))
 
-    def _sort_from_address(self, lanes, edge, addr):
+    def _sort_from_address(self, lanes: list[Lane], edge: str, addr: list[Pin]) -> None:
         """Bytes run along the edge, starting at the address end (the fly-by order)."""
         if not lanes:
             return
-        where = lambda lane: mean_along(self.package.lane(*lane), edge)
+
+        def where(lane: Lane) -> float:
+            return mean_along(self.package.lane(*lane), edge)
+
         lanes.sort(key=where)
         start = mean_along(addr, edge)
         if abs(where(lanes[-1]) - start) < abs(where(lanes[0]) - start):
             lanes.reverse()
 
-    def _edge(self, lanes):
+    def _edge(self, lanes: list[Lane]) -> str:
         return self.opt["edge"] or self.package.side([p for lane in lanes for p in self.package.lane(*lane)])
 
-    def _place_byte(self, board, k, lane, edge, toward):
+    def _place_byte(self, board: Board, k: int, lane: Lane, edge: str, toward: int) -> None:
         if not self._fits_byte(board, lane, k):
             raise PlanError(f"{self.name}: byte {k} does not fit in lane {lane_name(lane)}")
         todo = defaultdict(list)
@@ -272,7 +282,7 @@ class Dram(Block):
         for s, pin in zip(todo["dq"], data):
             board.place(s, pin)
 
-    def _place_clock(self, board, addr_bank, addr_lanes):
+    def _place_clock(self, board: Board, addr_bank: int, addr_lanes: LaneSet) -> None:
         """System clock on a clock-capable pair in the interface's column, address bank preferred."""
         todo = board.missing(self.clock_signals())
         if not todo:
@@ -283,15 +293,15 @@ class Dram(Block):
         # only sit among the address lanes if the address bus still fits afterwards
         room = sum(len(self._free(board, (addr_bank, t))) for t in addr_lanes)
         if room < len(board.missing(self.addr_signals())) + 2:
-            pairs = [(p, n) for p, n in pairs if p.bank != addr_bank or p.lane not in addr_lanes]
+            pairs = [(p, n) for p, n in pairs if p.io_bank != addr_bank or p.lane not in addr_lanes]
         if not pairs:
             raise PlanError(f"{self.name}: no free clock-capable pair for sys_clk in the column of bank {addr_bank}")
         # deepest pair first: it is slow, so leave the easy escapes to the address bus
-        pair = min(pairs, key=lambda pair: (abs(pair[0].bank - addr_bank), -self.cost(pair[0])))
+        pair = min(pairs, key=lambda pair: (abs(pair[0].io_bank - addr_bank), -self.cost(pair[0])))
         for s, pin in zip(todo, pair):
             board.place(s, pin)
 
-    def _place_addr(self, board, bank, lanes, edge, toward):
+    def _place_addr(self, board: Board, bank: int, lanes: LaneSet, edge: str, toward: int) -> None:
         todo = board.missing(self.addr_signals())
         if not todo:
             return
@@ -304,37 +314,39 @@ class Dram(Block):
                     "top": (end, 0), "bottom": (end, self.package.rows + 1)}[edge]
         pool.sort(key=lambda p: math.hypot(p.col - x, p.row - y))
         if todo[0].role == "ck":
-            p = next((p for p in pool if p.pol == "P" and not p.is_dqs and self.package.partner(p) in pool), None)
-            if not p:
+            pairs = [(p, n) for p in pool
+                     if p.pol == "P" and not p.is_dqs and (n := self.package.partner(p)) and n in pool]
+            if not pairs:
                 raise PlanError(f"{self.name}: no free P/N pair for CK in bank {bank}")
-            for s, pin in zip(todo[:2], (p, self.package.partner(p))):
+            for s, pin in zip(todo[:2], pairs[0]):
                 board.place(s, pin)
                 pool.remove(pin)
         for s, pin in zip(board.missing(todo), pool):
             board.place(s, pin)
 
     # --------------------------------------------------------------- checking
-    def check(self, board):
+    def check(self, board: Board) -> list[Finding]:
         out = []
 
-        def err(rule, message, *ports):
+        def err(rule: str, message: str, *ports: str) -> None:
             out.append(self.error(rule, message, *ports, board=board))
 
         data_lanes = self._check_bytes(board, err)
         addr = self._on_io(board, self.addr_signals())
         for s, p in addr:
-            if (p.bank, p.lane) in data_lanes and not self._may_join_data(p):
-                err("DRAM_ADDR_IN_DATA_LANE", f"{s.port} on {p.ball} sits in lane {lane_name((p.bank, p.lane))}, "
-                    f"which carries byte {data_lanes[p.bank, p.lane]}", s.port)
+            if (p.io_bank, p.lane) in data_lanes and not self._may_join_data(p):
+                err("DRAM_ADDR_IN_DATA_LANE", f"{s.port} on {p.ball} sits in lane {lane_name((p.io_bank, p.lane))}, "
+                    f"which carries byte {data_lanes[p.io_bank, p.lane]}", s.port)
             elif p.lane is None:
                 err("DRAM_ADDR_NO_LANE", f"{s.port} on {p.ball} ({p.func}) is not in a byte lane", s.port)
 
         core = [(s, p) for s, p in addr if not is_reset(s)]
-        addr_banks = {p.bank for _, p in core}
+        addr_banks = {p.io_bank for _, p in core}
         if len(addr_banks) > 1:
-            err("DRAM_ADDR_SPLIT", f"address/control is spread over banks {sorted(addr_banks)}; it must stay in one bank",
+            err("DRAM_ADDR_SPLIT", f"address/control is spread over banks {sorted(addr_banks)}; "
+                "it must stay in one bank",
                 *(s.port for s, _ in core))
-        for lane in sorted(data_lanes.keys() | {(p.bank, p.lane) for _, p in core}, key=str):
+        for lane in sorted(data_lanes.keys() | {(p.io_bank, p.lane) for _, p in core}, key=str):
             for other in sorted(self._other_drams(board, lane)):
                 err("DRAM_LANE_SHARED", f"lane {lane_name(lane)} also carries signals of {other}; "
                     "two memory controllers cannot share a byte lane")
@@ -344,20 +356,20 @@ class Dram(Block):
             self._check_clock(banks, board, err)
         return out
 
-    def _on_io(self, board, signals):
+    def _on_io(self, board: Board, signals: list[Signal]) -> list[tuple[Signal, Pin]]:
         """[(signal, pin)] for the signals that sit on an ordinary I/O ball."""
         return [(s, pin) for s in signals if (pin := board.pin(s.port)) and pin.is_io]
 
-    def _may_join_data(self, pin):
+    def _may_join_data(self, pin: Pin) -> bool:
         """DDR4: address signals may use the two balls of a data lane that the byte leaves over."""
         return self.ddr4 and pin.lane_pos in LEFT_OVER
 
-    def _check_bytes(self, board, err):
+    def _check_bytes(self, board: Board, err: Report) -> dict[Lane, int]:
         """Check every byte on its own. Returns {lane: byte}."""
-        data_lanes = {}
+        data_lanes: dict[Lane, int] = {}
         for k in range(self.nbytes):
             placed = self._on_io(board, self.byte_signals(k))
-            home = {(p.bank, p.lane) for _, p in placed}
+            home = {(p.io_bank, p.lane) for _, p in placed}
             if len(home) > 1:
                 err("DRAM_BYTE_SPLIT", f"byte {k} is spread over {', '.join(map(lane_name, sorted(home, key=str)))}; "
                     "DQ, DQS and DM of a byte must share one byte lane", *(s.port for s, _ in placed))
@@ -368,7 +380,7 @@ class Dram(Block):
                 self._check_byte_pin(s, p, err)
         return data_lanes
 
-    def _check_byte_pin(self, s, p, err):
+    def _check_byte_pin(self, s: Signal, p: Pin, err: Report) -> None:
         if self.ddr4:
             allowed = POSITIONS[s.role]
             if p.lane_pos not in allowed:
@@ -377,7 +389,7 @@ class Dram(Block):
         elif s.role == "dqs" and not p.is_dqs:
             err("DRAM_DQS_PIN", f"{s.port} is on {p.ball} ({p.func}); it must use the lane's DQS pair", s.port)
 
-    def _check_banks(self, banks, addr_banks, err):
+    def _check_banks(self, banks: set[int], addr_banks: set[int], err: Report) -> None:
         first, last = min(banks), max(banks)
         if len({self.package.column(b) for b in banks}) > 1 or last - first != len(banks) - 1:
             err("DRAM_BANKS_NOT_ADJACENT", f"banks {sorted(banks)} must be adjacent and in one I/O column")
@@ -389,7 +401,7 @@ class Dram(Block):
         if self.ddr4 and (bad := [b for b in banks if self.package.bank_type(b) != "HP"]):
             err("DRAM_BANK_TYPE", f"DDR4 needs HP banks; {sorted(bad)} are not")
 
-    def _check_vrp(self, banks, board, err):
+    def _check_vrp(self, banks: set[int], board: Board, err: Report) -> None:
         if self.opt["dci_cascade"]:
             return
         for bank in sorted(banks):
@@ -398,8 +410,9 @@ class Dram(Block):
                 err("DRAM_VRP_USED", f"{', '.join(used)} in bank {bank} is needed for the DCI reference resistor "
                     "(or set dci_cascade: true)", *(board.signal_at[ball].port for ball in used))
 
-    def _check_clock(self, banks, board, err):
+    def _check_clock(self, banks: set[int], board: Board, err: Report) -> None:
         columns = {self.package.column(b) for b in banks}
         for s, p in self._on_io(board, self.clock_signals()):
-            if self.package.column(p.bank) not in columns:
-                err("DRAM_SYSCLK_COLUMN", f"{s.port} is in bank {p.bank}, outside the interface's I/O column", s.port)
+            if self.package.column(p.io_bank) not in columns:
+                err("DRAM_SYSCLK_COLUMN", f"{s.port} is in bank {p.io_bank}, outside the interface's I/O column",
+                    s.port)
