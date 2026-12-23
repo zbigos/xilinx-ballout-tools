@@ -77,13 +77,11 @@ def _judge(design: Design, pinout: dict[str, str]) -> tuple[Board, dict[str, Any
     return board, outputs.summary(design, board, check(design, pinout))
 
 
-def _verdict(summ: dict[str, Any], wrote: Path | None = None) -> str:
+def _verdict(summ: dict[str, Any]) -> str:
     """The findings, one line per block and the totals, for people."""
     lines = [f"{f['level']:7} {f['rule']}: {f['message']}" for f in summ["findings"]]
     lines += [f"{name}: {b['pins']} pins, banks {b['banks']}, {b['edge']} edge, mean depth {b['mean_depth']}, "
               f"max {b['max_depth']}" for name, b in summ["blocks"].items()]
-    if wrote:
-        lines.append(f"wrote {wrote}/")
     lines.append(f"{'OK' if summ['ok'] else 'NOT LEGAL'}: {summ['errors']} error(s), {summ['warnings']} warning(s)")
     return "\n".join(lines)
 
@@ -92,6 +90,8 @@ def _write_views(design: Design, board: Board, summ: dict[str, Any], out: Path, 
     """Everything that follows from the pinout, so all files except pinout.csv."""
     from .render import draw            # matplotlib is slow to import
     outputs.write_all_balls(board, out / "all_balls.csv")
+    if design.package.delays:
+        outputs.write_delays(board, out / "delays.csv")
     outputs.write_xdc(design, board, out / "pins.xdc")
     outputs.write_report(design, board, summ, out / "report.md")
     (out / "report.json").write_text(json.dumps(summ, indent=1) + "\n")
@@ -106,7 +106,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
     out.mkdir(parents=True, exist_ok=True)
     outputs.write_pinout(board, out / "pinout.csv")
     _write_views(design, board, summ, out, args.pairs)
-    _show(args, summ, _verdict(summ, wrote=out))
+    text = f"wrote {out}/\n"
+    if not design.package.delays:
+        text += (f"no delays.csv: there is no parts/{design.package.name}_delays.csv "
+                 "(see Getting package delays in AGENTS.md)\n")
+    _show(args, summ, text + _verdict(summ))
     return 0 if summ["ok"] else 1
 
 

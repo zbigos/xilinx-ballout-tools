@@ -17,7 +17,8 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
 5. **Look at `out/ballmap.png`.** Check that groups face the right way and do not cross or enclose each other.
    Numbers alone do not show this.
 6. **Refine** with `edge`, `near`, `bank`, `byte_lanes` or `pins`, one change at a time. Compare depths.
-7. **Hand over** `pins.xdc`, `ballmap.png` and `report.md`, with the open points: assumed voltages, warnings, and that
+7. **Get the package delays** if anything needs length matching: [Getting package delays](#getting-package-delays).
+8. **Hand over** `pins.xdc`, `ballmap.png`, `report.md` and `delays.csv`, with the open points: assumed voltages, warnings, and that
    Vivado (memory IP pin validation and I/O DRC) has not confirmed it.
 
 ## Getting a package file
@@ -43,8 +44,35 @@ AMD publishes one ZIP per family, holding the files of every device in it:
 2. Put the file in `parts/`, or anywhere else and set `package_file` in the spec.
 3. Run `ballout banks <device><package>` and compare the bank and quad counts with the data sheet before planning.
 
-AMD's files can carry a proprietary notice. Ask the user before committing one to a public repository.
 Versal, and families before the 7 series, are not supported.
+
+## Getting package delays
+
+`delays.csv` needs `parts/<device><package>_delays.csv`, which only Vivado can produce. Get it before handing over any
+design with length-matched signals (DRAM, IOSERDES links). It does not affect placement, so never hold up planning for
+it.
+
+1. If `plan` writes `delays.csv`, the file is there already. If it says `no delays.csv`, carry on.
+2. Look for Vivado: `command -v vivado`, then `/opt/Xilinx`, `/tools/Xilinx`, `~/Xilinx` and `C:\Xilinx`.
+3. If Vivado is there and you are allowed to run it, run this from the repo. If you are not sure you are allowed, ask
+   first.
+
+   ```bash
+   vivado -mode batch -nojournal -nolog -source tools/export_delays.tcl -tclargs xcku035ffva1156
+   ```
+
+4. Otherwise ask the user to run that command, or to do it from Vivado's Tcl console and send you the file:
+
+   ```tcl
+   link_design -part xcku035-ffva1156-2-i
+   write_csv xcku035ffva1156_delays.csv
+   ```
+
+   Give them the command with their own part filled in. Any speed grade works, because the package is the same.
+5. Run `ballout render` (or `plan --keep`) again to write `delays.csv`. Pins do not move.
+
+If nobody can run Vivado, hand over without `delays.csv` and say it is missing. Never estimate delays or borrow them
+from another part. `ballout` exports delays but does not check lengths.
 
 ## Changing an existing pinout
 

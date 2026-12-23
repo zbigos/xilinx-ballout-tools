@@ -355,9 +355,9 @@ def test_half_locked_pairs_and_lanes_are_completed(tmp_path):
 
 
 def test_loads_files_without_a_device_line(tmp_path):
-    """Layout of AMD's Zynq UltraScale+ downloads: legal notice first, no Device/Package line, six columns."""
+    """Layout of AMD's Zynq UltraScale+ downloads: comment lines first, no Device/Package line, six columns."""
     f = tmp_path / "xczu7evfbvb900pkg.txt"
-    f.write_text("-- (c) Copyright\n-- DISCLAIMER\n\n"
+    f.write_text("-- comment\n-- comment\n\n"
                  "Pin   Pin Name                  Memory Byte Group  Bank  I/O Type  Super Logic Region\n"
                  "A15   IO_L12N_AD8N_48           NA                 48    HD        NA\n"
                  "AE18  IO_L24P_T3U_N10_64        3U                 64    HP        NA\n"
@@ -367,6 +367,37 @@ def test_loads_files_without_a_device_line(tmp_path):
     pk = spec.find_package(str(f))
     assert (pk.name, pk.family, len(pk.pins)) == ("xczu7evfbvb900", "ultrascale+", 4)
     assert pk.bank_type(48) == "HD" and pk.by_ball["AE18"].lane_pos == 10 and list(pk.gt) == [224]
+
+
+def test_delays_are_exported(tmp_path):
+    out = tmp_path / "o"
+    assert main(["plan", str(ROOT / "examples/a7_all.yaml"), "-o", str(out)]) == 0
+    rows = {r["port"]: r for r in csv.DictReader(open(out / "delays.csv"))}
+    assert set(rows) == {r["port"] for r in csv.DictReader(open(out / "pinout.csv"))}
+    assert all(float(r["min_ps"]) <= float(r["mean_ps"]) <= float(r["max_ps"]) for r in rows.values())
+    vivado = {c[1]: c[4:6] for c in csv.reader(open(ROOT / "parts/xc7a100tfgg484_delays.csv")) if len(c) > 5}
+    clk = rows["ddr3_ck_p[0]"]
+    assert [float(clk["min_ps"]), float(clk["max_ps"])] == [float(v) for v in vivado[clk["ball"]]]
+
+
+def test_no_delay_file_means_no_delay_export(tmp_path, capsys):
+    out = tmp_path / "o"
+    assert main(["plan", str(ROOT / "examples/ku035_adc.yaml"), "-o", str(out)]) == 0
+    assert not (out / "delays.csv").exists() and "no delays.csv" in capsys.readouterr().out
+
+
+def test_delays_accept_ultrascale_part_names(tmp_path):
+    from ballout.delays import read_delays
+    f = tmp_path / "d.csv"
+    f.write_text("#Top: x   Floorplan: y   Part: xcku035-ffva1156-2-i\n\n"
+                 "IO Bank,Pin Number,Min Trace Delay (ps),Max Trace Delay (ps)\n67,A20,100.0,102.0\n0,B1,,\n")
+    assert read_delays(f, "xcku035ffva1156") == {"A20": (100.0, 102.0)}
+
+
+def test_delays_of_another_part_are_refused():
+    from ballout.delays import read_delays
+    with pytest.raises(ValueError, match="xc7a100tfgg484-2, not xc7a35"):
+        read_delays(ROOT / "parts/xc7a100tfgg484_delays.csv", "xc7a35tfgg484")
 
 
 def test_missing_part_says_where_to_get_it():
@@ -459,7 +490,7 @@ def test_cli_round_trip(tmp_path, capsys):
     example, out = str(ROOT / "examples/a7_all.yaml"), tmp_path / "o"
     assert main(["plan", example, "-o", str(out), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"]
-    assert {f.name for f in out.iterdir()} == {"pinout.csv", "all_balls.csv", "pins.xdc", "report.md", "report.json",
+    assert {f.name for f in out.iterdir()} == {"pinout.csv", "all_balls.csv", "delays.csv", "pins.xdc", "report.md", "report.json",
                                                "ballmap.png", "ballmap.pdf"}
     text = (out / "pinout.csv").read_text()
     assert main(["check", example, str(out / "pinout.csv")]) == 0
@@ -486,6 +517,32 @@ def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     example = str(ROOT / "examples/a7_ddr3.yaml")
     assert main(["plan", example, "-o", str(tmp_path / "o")]) == main(["plan", example, "-o", str(tmp_path / "o"), "--no-pairs"]) == 0
     assert seen == [True, False]
+
+
+def test_readme_lists_every_key():
+    from ballout.blocks import KINDS, gpio
+    from ballout.spec import KEYS
+    text = (ROOT / "README.md").read_text().split("## All spec keys")[1].split("### `qspi`")[0]
+    listed = {}
+    for part in text.split("### ")[1:]:
+        heading, *lines = part.splitlines()
+        listed[heading.strip("`")] = {l.split("`")[1] for l in lines if l.startswith("| `")}
+    expected = {kind: set(cls.options) for kind, cls in KINDS.items() if cls.options}
+    expected |= {"Whole design": KEYS, "Every block": {"name", "kind", "edge", "near"}, "Each `gpio` signal": gpio.SIGNAL_OPTIONS}
+    assert listed == expected
+
+
+def test_readme_spec_does_what_it_says(tmp_path):
+    readme = (ROOT / "README.md").read_text()
+    path = tmp_path / "readme.yaml"
+    path.write_text(readme.split("## Describing a design")[1].split("```yaml\n")[1].split("```")[0])
+    d = spec.load(path)
+    p = plan(d)
+    assert check(d, p) == []
+    assert p["clk100"] == "W19" and p["cam_n[0]"] == "A20" and p["pcie_txp[0]"] == "D7" and p["pcie_refclk_p"] == "F10"
+    assert not {"N13", "N14"} & set(p.values())
+    main(["plan", str(path), "-o", str(tmp_path / "o")])
+    assert (tmp_path / "o/report.md").read_text() == (ROOT / "docs/readme_report.md").read_text()
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)

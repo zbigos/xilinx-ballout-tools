@@ -1,76 +1,273 @@
 # xilinx-ballout-tools
 
-Plan, check and draw pinouts for AMD/Xilinx FPGAs. You describe the interfaces in a short YAML file, and `ballout`
-picks the balls, verifies them against the vendor rules and draws the result. It is built to be driven by an AI agent
-as well as by hand: every command has `--json`, meaningful exit codes, and errors that say what to change.
+Plan, check and draw pinouts for AMD/Xilinx FPGAs.
 
-| Block | What it places | Families |
-|---|---|---|
-| `dram` | DDR3 / DDR3L (MIG rules), DDR4 (UltraScale memory IP rules) | 7 series / UltraScale(+) |
-| `gt` | GTP, GTX, GTH, GTY lanes and reference clocks | all |
-| `ioserdes` | source-synchronous LVDS or single-ended links through ISERDES / OSERDES | all |
-| `gpio` | LEDs, UARTs, clocks, SPI, headers, any plain I/O | all |
-| `qspi` | the configuration flash on its fixed balls | 7 series |
+Describe the memory, serial links, LVDS buses and plain I/O your board needs in a short YAML file. `ballout` picks the
+balls, checks them against the vendor's pinout rules, and writes the constraints, a report and a map of the package.
 
-![XC7A100T with one of everything](docs/img/a7_all.png)
+![Ball map of an XC7A100T with DDR3L, GTP, LVDS links and I/O](docs/img/a7_all.png)
+
+It is built to be driven by an AI agent as well as by hand: every command has `--json` and clear exit codes, errors say
+what to change, and [AGENTS.md](AGENTS.md) explains the workflow.
+
+**On this page:** [quick start](#quick-start) · [describing a design](#describing-a-design) ·
+[what you get](#what-you-get) · [commands](#commands) · [all spec keys](#all-spec-keys) · [other parts](#other-parts) ·
+[limits](#limits) · [examples](#examples)
 
 ## Quick start
 
+Needs Python 3.10 or newer.
+
 ```bash
-pip install -e ".[test]"
-ballout plan examples/a7_all.yaml -o out     # place, check, write everything
-ballout check examples/a7_all.yaml out/pinout.csv
-pytest
+git clone https://github.com/zbigos/xilinx-ballout-tools && cd xilinx-ballout-tools
+pip install -e .
+ballout plan examples/a7_all.yaml -o out     # then open out/ballmap.png
 ```
+
+## Describing a design
+
+You say what the board needs, not which ball each signal goes to. Leave something out and the planner decides. Add a
+line and it works around you.
 
 ```yaml
+title: Camera to PCIe bridge on an XC7A100T
 part: xc7a100tfgg484
-vcco: {14: 3.3, 15: 2.5, 16: 2.5}
+vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}   # supplies the board already fixes
+avoid: [N13, N14]                            # balls nothing may touch
+pins:                                        # locks; one half of a pair is enough
+  clk100: W19
+  "cam_p[0]": B20
+
 blocks:
-  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
-  - {name: gtp, kind: gt, lanes: 4}
-  - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, edge: right}
-  - {name: board, kind: gpio, std: LVCMOS33, signals: {clk100: {clock: true}, led: {count: 4, dir: out}}}
+  - name: ddr3                 # 16-bit DDR3L that escapes to the left
+    kind: dram
+    type: ddr3l
+    width: 16
+    edge: left
+
+  - name: pcie                 # four lanes in reverse order, on the second reference clock
+    kind: gt
+    lanes: 4
+    channels: ["216.3", "216.2", "216.1", "216.0"]
+    refclk: "216.1"
+
+  - name: cam                  # LVDS receiver, 1:10, terminated on chip, near one corner
+    kind: ioserdes
+    dir: rx
+    lanes: 4
+    factor: 10
+    std: LVDS_25
+    diff_term: true
+    near: A22
+
+  - name: link                 # LVDS transmitter with its own forwarded clock
+    kind: ioserdes
+    dir: tx
+    lanes: 8
+    std: LVDS_25
+    edge: bottom
+
+  - {name: qspi, kind: qspi}
+
+  - name: board
+    kind: gpio
+    std: LVCMOS33
+    signals:
+      clk100: {clock: true}
+      led: {count: 4, dir: out}
+      sync: {diff: true, std: LVDS_25, dir: in}
 ```
 
-`plan` writes:
+That spec produces this:
+
+![Ball map planned from the spec above](docs/img/readme_spec.png)
+
+### Saying where things go
+
+From loose to tight:
+
+| You write | You get |
+|---|---|
+| nothing | the closest package edge with room, in a bank whose voltage fits |
+| `edge: left` | balls that escape to that side of the package |
+| `near: A22` | balls gathered around ball A22, for example next to a connector |
+| `bank: 15`, `banks: [34, 35]`, `quad: 224` | that bank or transceiver quad |
+| `byte_lanes: [35.T3, 35.T0]`, `channels: ["216.3", ...]` | the exact lane for each byte or serial lane |
+| `pins: {port: ball}` | that exact ball |
+
+### What you don't have to say
+
+- Strobes go on DQS pairs, and receive clocks on clock-capable pairs.
+- Address and command stay in one bank, and bytes follow the fly-by order.
+- Banks never mix voltages.
+- VREF, DCI and configuration balls stay free.
+
+If a spec can't be met, the error says what ran out.
+
+### Changing it later
+
+`ballout plan spec.yaml --keep out/pinout.csv` adds or removes interfaces and leaves every pin you already have where it
+is. You can also move pins by hand in `pinout.csv`, then run `check` and `render`.
+
+## What you get
 
 | File | Use |
 |---|---|
-| `pinout.csv` | port to ball. The file to edit; `check`, `render` and `plan --keep` read it back |
+| `pinout.csv` | which ball each port is on. This is the file to edit |
 | `pins.xdc` | Vivado constraints |
-| `ballmap.png`, `.pdf` | top view of the package: a region per group, a capsule per differential pair (`--no-pairs` hides those) |
-| `report.md`, `.json` | findings, bank usage, a table per block |
-| `all_balls.csv` | every ball with its net, for schematic symbols and board scripts |
+| `ballmap.png`, `ballmap.pdf` | top view of the package, with a region per group and an outline around each differential pair |
+| `report.md`, `report.json` | rule findings, bank usage, and a table per interface |
+| `all_balls.csv` | every ball of the package with its net, for schematic symbols and board scripts |
+| `delays.csv` | package trace delay of every port in ps, for length matching in your layout tool or checker |
+
+The top of `report.md` for the spec above ([full report](docs/readme_report.md)):
+
+![Top of the report for the spec above](docs/img/readme_report.png)
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `ballout banks PART` | banks with type, side, free balls; transceiver quads |
+| `ballout plan SPEC -o DIR` | place everything, check it, write the files above |
+| `ballout check SPEC PINOUT` | check any `pinout.csv`, including one edited by hand |
+| `ballout render SPEC PINOUT -o DIR` | rewrite the other files after an edit |
+| `ballout banks PART` | list I/O banks and transceiver quads |
 | `ballout pins PART --bank 35 --clock` | look up balls: function, byte lane, pair partner |
-| `ballout plan SPEC -o DIR [--keep PINOUT]` | place, check, write. `--keep` leaves existing pins where they are |
-| `ballout check SPEC PINOUT` | verify any pinout, including one edited by hand |
-| `ballout render SPEC PINOUT -o DIR` | rewrite the XDC, report and map after an edit |
 
-`PART` can also be a spec file. Exit codes: 0 legal, 1 rule errors, 2 bad spec or no solution.
+`PART` can be a part name or a spec file. Exit codes: 0 legal, 1 rule errors, 2 bad spec or no solution. The rules are
+listed in [docs/rules.md](docs/rules.md).
 
-## Parts
+## All spec keys
 
-`parts/` holds AMD's package files for the XC7A100T-FGG484 and XCKU035-FFVA1156. For another part, download
-its family's ZIP from [AMD's package pinout files page](https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files.html),
-copy `<device><package>pkg.txt` into `parts/`, and use `<device><package>` as `part`. [AGENTS.md](AGENTS.md#getting-a-package-file)
-has direct links per family.
+Defaults are in the [spec reference](docs/spec.md). Unknown keys are errors, so typos don't pass silently.
+
+### Whole design
+
+Top level of the file.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `part` | `xc7a100tfgg484` | device and package |
+| `package_file` | `my/part.txt` | a package file somewhere else, instead of `part` |
+| `title` | text | heading for the map and report |
+| `vcco` | `{14: 3.3, 15: 2.5}` | bank voltages the board fixes |
+| `internal_vref` | `[34, 35]` | banks with internal VREF, which frees their VREF balls |
+| `avoid` | `[N13, N14]` | balls nothing may use |
+| `use_config_pins` | `true` | allow dual-purpose configuration balls |
+| `pins` | `{clk100: W19}` | lock a port to a ball |
+| `blocks` | list | the interfaces below |
+
+### Every block
+
+These work on every kind of interface; `name` and `kind` are required.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `name` | `ddr3` | names the block and its ports |
+| `kind` | `dram`, `gt`, `ioserdes`, `gpio`, `qspi` | type of interface |
+| `edge` | `left`, `right`, `top`, `bottom` | package side to escape from |
+| `near` | `A22` | a ball to gather around, instead of an edge |
+
+### `dram`
+
+DDR3 and DDR3L on 7 series, DDR4 on UltraScale and UltraScale+.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `type` | `ddr3`, `ddr3l`, `ddr4` | memory type |
+| `width` | `16` | data bits, in steps of 8 |
+| `addr_bits` | `15` | address lines |
+| `bg_bits` | `2` | DDR4 bank group bits |
+| `dm` | `false` | leave out the data mask |
+| `sys_clk` | `true` | also place the controller's reference clock |
+| `banks` | `[66, 67, 68]` | banks it may use |
+| `addr_bank` | `34` | bank for address/command |
+| `addr_lanes` | `[0, 1, 2]` | byte lanes for address/command |
+| `byte_lanes` | `[35.T3, 35.T0]` | lane of each data byte, byte 0 first |
+| `addr_near` | `[0, 17]` | column and row the address balls gather around |
+| `dci_cascade` | `true` | free the DCI reference balls |
+| `prefix` | `c0_ddr4_` | port name prefix |
+
+### `gt`
+
+GTP, GTX, GTH and GTY transceivers.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `lanes` | `4` | number of lanes |
+| `quad` | `224` | first quad |
+| `channels` | `["216.3", "216.2"]` | exact channel of each lane, lane 0 first |
+| `refclk` | `"216.1"`, `none` | reference clock input |
+| `share_refclk` | `pcie` | use another `gt` block's reference clock |
+
+### `ioserdes`
+
+Source-synchronous links through ISERDES and OSERDES.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `dir` | `rx`, `tx` | direction |
+| `lanes` | `8` | number of data lanes |
+| `std` | `LVDS_25` | I/O standard |
+| `factor` | `10` | serialisation, 1:10 |
+| `rate` | `ddr`, `sdr` | data rate |
+| `diff` | `false` | single-ended lanes |
+| `diff_term` | `true` | on-chip termination |
+| `clock` | `false` | no forwarded clock |
+| `clocking` | `bufio`, `mmcm` | keep data in the clock's bank, or let it spread |
+| `bank` | `15` | bank to use |
+
+### `gpio`
+
+Everything else.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `signals` | `{led: 4}` | port names, each with a count or the keys below |
+| `std` | `LVCMOS33` | default I/O standard |
+| `dir` | `in`, `out`, `inout` | default direction |
+| `banks` | `[14, 15]` | banks it may use |
+
+### Each `gpio` signal
+
+Instead of a plain count, a signal can be a mapping with these keys.
+
+| Key | Example values | Meaning |
+|---|---|---|
+| `count` | `4` | make a bus |
+| `std` | `LVCMOS18` | its own I/O standard |
+| `dir` | `out` | its own direction |
+| `clock` | `true` | needs a clock-capable ball |
+| `diff` | `true` | P/N pair |
+| `diff_term` | `true` | on-chip termination |
+
+### `qspi`
+
+Reserves the configuration flash balls on 7 series. No keys of its own: the silicon fixes the balls.
+
+## Other parts
+
+The repo includes the XC7A100T-FGG484 and XCKU035-FFVA1156. To add another 7 series, UltraScale or UltraScale+ part:
+
+1. Download the ZIP for its family from
+   [AMD's package pinout files page](https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files.html).
+   [AGENTS.md](AGENTS.md#getting-a-package-file) has direct links per family.
+2. Copy `<device><package>pkg.txt` into `parts/`, for example `xc7k325tffg900pkg.txt`.
+3. Set `part: xc7k325tffg900`.
+4. For `delays.csv`, export the package delays with Vivado. AMD's ZIP doesn't include them, and the repo only has them
+   for the XC7A100T:
+
+   ```bash
+   vivado -mode batch -nojournal -nolog -source tools/export_delays.tcl -tclargs xc7k325tffg900
+   ```
 
 ## Limits
 
-- `check` covers the rules in [docs/rules.md](docs/rules.md). It does not replace Vivado: before ordering a board, run
-  the pinout through the memory IP's pin validation and an I/O DRC.
-- It places balls by package geometry. It does not know your board layout, package delays or signal integrity.
-- 7 series and UltraScale(+) only. Tested on the two parts above; UltraScale+ and GTX/GTY parts use the same code but
-  have not been tried on a real package file.
-
-Docs: [examples](#examples), [spec reference](docs/spec.md), [rules](docs/rules.md), [agent guide](AGENTS.md).
+- **It doesn't replace Vivado.** Before ordering a board, run the pinout through the memory IP's pin validation and an
+  I/O DRC.
+- **It works from package geometry.** It doesn't know your board layout, package delays or signal integrity.
+- **Tested on the two included parts.** GTX, GTY and UltraScale+ parts use the same code but haven't been tried on a full
+  package file.
 
 ## Examples
 

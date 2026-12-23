@@ -41,6 +41,16 @@ def write_all_balls(board: Board, path: Path) -> None:
                [[p.ball, p.bank, p.io_type, p.func, port_at.get(p.ball)] for p in board.package.pins])
 
 
+def write_delays(board: Board, path: Path) -> None:
+    """The package delay of every placed port. Blank where Vivado gives none."""
+    rows: list[list[Any]] = []
+    for s, pin in board.placed():
+        low, high = board.package.delays.get(pin.ball, (None, None))
+        mean = None if low is None or high is None else round((low + high) / 2, 3)
+        rows.append([s.port, pin.ball, s.block, s.group, low, high, mean])
+    _write_csv(path, ["port", "ball", "block", "group", "min_ps", "max_ps", "mean_ps"], rows)
+
+
 def _natural(text: str) -> list[int | str]:
     """Sort key that puts dq[2] before dq[10]."""
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text)]
