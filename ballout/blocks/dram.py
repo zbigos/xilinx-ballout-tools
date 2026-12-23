@@ -21,11 +21,13 @@ BYTE_BALLS = 11                                     # DQ, DQS and DM: how much a
 
 def parse_lane(text):
     m = re.fullmatch(r"(\d+)[./ ]?T([0-3])", str(text))
-    if not m: raise ValueError(f"byte lane {text!r}: write it as BANK.T#, e.g. 35.T0")
+    if not m:
+        raise ValueError(f"byte lane {text!r}: write it as BANK.T#, e.g. 35.T0")
     return int(m[1]), int(m[2])
 
 
-def lane_name(lane): return f"{lane[0]}.T{lane[1]}"
+def lane_name(lane):
+    return f"{lane[0]}.T{lane[1]}"
 
 
 def mean_along(pins, edge):

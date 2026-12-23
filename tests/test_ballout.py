@@ -9,7 +9,7 @@ import yaml
 from ballout import spec
 from ballout.checks import check
 from ballout.cli import main
-from ballout.model import PlanError
+from ballout.model import Board, PlanError
 from ballout.package import Package
 from ballout.planner import plan
 
@@ -326,11 +326,11 @@ def test_family_covers_automotive_and_defence_grades(name, family):
 
 
 def test_internal_vref_voltage_follows_the_standard(tmp_path):
-    from ballout.outputs import to_board, write_xdc
+    from ballout.outputs import write_xdc
     for block, part, volts in ((DDR3, "xc7a100tfgg484", "0.675"), (DDR4 | dict(width=16), KU, "0.84")):
         d = design_from(tmp_path, [block], part=part)
         d.internal_vref = set(d.package.io_banks)
-        write_xdc(d, to_board(d, plan(d)), tmp_path / "pins.xdc")
+        write_xdc(d, Board.from_pinout(d, plan(d)), tmp_path / "pins.xdc")
         assert set(re.findall(r"INTERNAL_VREF (\S+)", (tmp_path / "pins.xdc").read_text())) == {volts}
 
 
@@ -465,9 +465,8 @@ def test_cli_round_trip(tmp_path, capsys):
 
 def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     from ballout import render
-    from ballout.outputs import to_board
     d = design_from(tmp_path, [RX, dict(name="gt", kind="gt", lanes=1), DDR3])
-    pairs = render._pairs(to_board(d, plan(d)))
+    pairs = render._pairs(Board.from_pinout(d, plan(d)))
     # 4 lanes + clock, TX + RX + reference clock, 2 DQS + CK
     assert len(pairs) == 5 + 3 + 3 and all(d.package.partner(p) == n for p, n, _ in pairs)
     seen = []

@@ -16,7 +16,8 @@ KEYS = {"title", "part", "package_file", "vcco", "internal_vref", "avoid", "pins
 def find_package(part):
     """`xc7a100tfgg484`, or a path to a package file."""
     path = Path(part)
-    if path.is_file(): return Package.load(path)
+    if path.is_file():
+        return Package.load(path)
     path = PARTS / f"{part.lower()}pkg.txt"
     if not path.is_file():
         have = ", ".join(sorted(p.name[:-7] for p in PARTS.glob("*pkg.txt")))

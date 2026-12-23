@@ -14,21 +14,23 @@ class QspiFlash(Block):
             raise ValueError(f"{self.name}: on UltraScale the flash uses dedicated bank 0 pins, so no block is needed")
 
     def signals(self):
-        kw = dict(block=self.name, dir="inout")
-        return ([Signal(f"{self.name}_{n}", role="config", **kw) for n in BALLS]
-                + [Signal(f"{self.name}_{n}", role="strap", **kw) for n in STRAPS])
+        flash = [Signal(f"{self.name}_{n}", self.name, "config", "inout") for n in BALLS]
+        return flash + [Signal(f"{self.name}_{n}", self.name, "strap", "inout") for n in STRAPS]
 
     def _home(self):
+        """{port: Pin} as the silicon has it."""
         out = {}
-        for n, tag in (BALLS | STRAPS).items():
-            pin = next((p for p in self.package.pins if tag in p.func), None)
-            if not pin: raise PlanError(f"{self.name}: {self.package.name} has no {tag} ball")
-            out[f"{self.name}_{n}"] = pin
+        for name, function in (BALLS | STRAPS).items():
+            pin = next((p for p in self.package.pins if function in p.func), None)
+            if not pin:
+                raise PlanError(f"{self.name}: {self.package.name} has no {function} ball")
+            out[f"{self.name}_{name}"] = pin
         return out
 
     def place(self, board):
-        for s in self.signals():
-            if s.port not in board.ball_of: board.place(s, self._home()[s.port])
+        home = self._home()
+        for s in board.missing(self.signals()):
+            board.place(s, home[s.port])
 
     def check(self, board):
         return [self.error("QSPI_PIN", f"{port} must be on {pin.ball} ({pin.func})", port, board=board)

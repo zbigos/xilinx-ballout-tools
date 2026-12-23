@@ -39,7 +39,8 @@ class Finding:
     ports: tuple = ()
     balls: tuple = ()
 
-    def as_dict(self): return asdict(self)
+    def as_dict(self):
+        return asdict(self)
 
 
 def diff(port, suffix=("_p", "_n"), **kw):
@@ -68,28 +69,44 @@ class Board:
     """Which ball carries which signal, and what that implies for each bank."""
 
     def __init__(self, design):
-        self.design, self.package = design, design.package
-        self.ball_of, self.signal_at = {}, {}
+        self.design = design
+        self.package = design.package
+        self.ball_of = {}            # {port: ball}
+        self.signal_at = {}          # {ball: Signal}
         self.reserved = set()        # empty balls that a placed signal needs to stay empty
         self.vcco = dict(design.vcco)
+
+    @classmethod
+    def from_pinout(cls, design, pinout):
+        """Skips the entries that `check` reports as impossible: unknown ports and balls, balls used twice."""
+        board, signals = cls(design), design.signals()
+        for port, ball in pinout.items():
+            pin = design.package.by_ball.get(ball)
+            if port in signals and pin and ball not in board.signal_at:
+                board.place(signals[port], pin)
+        return board
 
     def place(self, signal, pin):
         if pin.ball in self.signal_at:
             raise PlanError(f"{pin.ball} is needed by both {self.signal_at[pin.ball].port} and {signal.port}")
-        self.ball_of[signal.port], self.signal_at[pin.ball] = pin.ball, signal
+        self.ball_of[signal.port] = pin.ball
+        self.signal_at[pin.ball] = signal
         if signal.needs_partner and (partner := self.package.partner(pin)):
             self.reserved.add(partner.ball)
         if signal.std and pin.is_io:
             need = iostd.required_vcco(signal.std, signal.dir, signal.diff_term)
-            if need is not None: self.vcco.setdefault(pin.bank, need)
+            if need is not None:
+                self.vcco.setdefault(pin.bank, need)
 
     def usable(self, pin):
         """Free for the planner to hand out (VREF, VRN/VRP and configuration pins are kept back)."""
-        d = self.design
-        return (pin.is_io and pin.ball not in self.signal_at and pin.ball not in d.avoid
-                and pin.ball not in self.reserved
-                and not pin.is_vr and not (pin.is_vref and pin.bank not in d.internal_vref)
-                and (d.use_config_pins or not pin.is_config))
+        if not pin.is_io or pin.is_vr:
+            return False
+        if pin.ball in self.signal_at or pin.ball in self.reserved or pin.ball in self.design.avoid:
+            return False
+        if pin.is_vref and pin.bank not in self.design.internal_vref:
+            return False
+        return self.design.use_config_pins or not pin.is_config
 
     def accepts(self, bank, signal):
         """Bank type and supply suit this signal."""
@@ -101,6 +118,10 @@ class Board:
     def missing(self, signals):
         """The signals that have no ball yet."""
         return [s for s in signals if s.port not in self.ball_of]
+
+    def placed(self):
+        """[(Signal, Pin)] in the order they were placed."""
+        return [(s, self.package.by_ball[ball]) for ball, s in self.signal_at.items()]
 
     def pin(self, port):
         return self.package.by_ball.get(self.ball_of.get(port))
@@ -160,9 +181,14 @@ class Block:
         edges = [self.opt["edge"]] if self.opt["edge"] else EDGES
         return min(pin.depth(e, self.package) for e in edges)
 
-    def signals(self): raise NotImplementedError
-    def place(self, board): raise NotImplementedError
-    def check(self, board): return []
+    def signals(self):
+        raise NotImplementedError
+
+    def place(self, board):
+        raise NotImplementedError
+
+    def check(self, board):
+        return []
 
     def error(self, rule, message, *ports, board=None):
         return self._finding("error", rule, message, ports, board)
@@ -177,15 +203,20 @@ class Block:
 
 def free_pairs(board, bank, signals):
     """[(P pin, N pin)] in a bank that can still take this differential signal pair."""
-    if not board.accepts(bank, signals[0]): return []
-    out = []
-    for p in board.package.io_banks[bank]:
-        n = board.package.partner(p)
-        if p.pol == "P" and n and board.usable(p) and board.usable(n): out.append((p, n))
-    return out
+    if not board.accepts(bank, signals[0]):
+        return []
+    pairs = [(p, board.package.partner(p)) for p in board.package.io_banks[bank] if p.pol == "P"]
+    return [(p, n) for p, n in pairs if n and board.usable(p) and board.usable(n)]
 
 
-def pairs_of(signals):
-    """Group a signal list into [(P, N)] and [single]."""
+def free_singles(board, bank, signal):
+    """[(pin,)] in a bank that can still take this single-ended signal: free_pairs() for one ball."""
+    if not board.accepts(bank, signal):
+        return []
+    return [(p,) for p in board.package.io_banks[bank] if board.usable(p)]
+
+
+def ports_of(signals):
+    """Group signals into the tuples that are placed together: (P, N) or (single,)."""
     by_port = {s.port: s for s in signals}
-    return ([(s, by_port[s.mate]) for s in signals if s.pol == "P"], [s for s in signals if not s.pol])
+    return [(s, by_port[s.mate]) if s.pol else (s,) for s in signals if s.pol != "N"]
