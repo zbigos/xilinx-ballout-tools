@@ -74,8 +74,11 @@ class Dram(Block):
         self.addr_bits = o["addr_bits"] or (17 if self.ddr4 else 16)
         self.diff_suffix = ("_t", "_c") if self.ddr4 else ("_p", "_n")
         self.prefix = f"{self.name}_" if o["prefix"] is None else o["prefix"]
-        if o["byte_lanes"] and len(o["byte_lanes"]) != self.nbytes:
+        self.byte_lanes = [parse_lane(text) for text in o["byte_lanes"] or []]
+        if self.byte_lanes and len(self.byte_lanes) != self.nbytes:
             raise ValueError(f"{self.name}: byte_lanes needs {self.nbytes} entries")
+        if absent := [lane_name(lane) for lane in self.byte_lanes if not package.lane(*lane)]:
+            raise ValueError(f"{self.name}: {package.name} has no byte lane {', '.join(absent)}")
         if o["addr_near"] and len(o["addr_near"]) != 2:
             raise ValueError(f"{self.name}: addr_near must be [column, row]")
 
@@ -182,7 +185,7 @@ class Dram(Block):
 
     def _fixed_lanes(self, board: Board) -> dict[int, Lane]:
         """{byte: lane} dictated by the byte_lanes option or by balls the byte already holds."""
-        out = {k: parse_lane(text) for k, text in enumerate(self.opt["byte_lanes"] or [])}
+        out = dict(enumerate(self.byte_lanes))
         for k in range(self.nbytes):
             for s in self.byte_signals(k):
                 if pin := board.pin(s.port):

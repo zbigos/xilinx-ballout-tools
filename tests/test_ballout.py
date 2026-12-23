@@ -407,6 +407,7 @@ def test_a_locked_address_ball_fixes_the_address_bank(tmp_path):
     (DDR3 | dict(width="x16"), "width must be a whole number"),
     (DDR3 | dict(banks=35), "banks must be a list"),
     (DDR3 | dict(addr_near=[5]), "addr_near must be"),
+    (DDR3 | dict(byte_lanes=["35.T0", "13.T3"]), "no byte lane 13.T3"),       # bank 13 is only partly bonded out
     (RX | dict(near="ZZ9"), "near: .* no ball ZZ9"),
     (dict(name="g", kind="gpio", std="LVCMOS33", signals=["led"]), "signals must map"),
     (dict(name="g", kind="gpio", std="LVCMOS33", signals={"led": "out"}), "count must be"),
