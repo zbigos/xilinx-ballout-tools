@@ -143,20 +143,23 @@ class Dram(Block):
         """(byte lanes in byte order, address bank, address lanes) with the lowest total ball cost."""
         fixed = self._fixed_lanes(board)
         loose = [k for k in range(self.nbytes) if k not in fixed]
+        lanes = [(bank, t) for bank in self.package.io_banks for t in range(4)]
+        usable = [lane for lane in lanes
+                  if loose and lane not in fixed.values() and self._fits_byte(board, lane, loose[0])]
+        usable.sort(key=self._lane_cost)
+        started = self._started_addr_lanes(board, fixed)
         n_addr = len(self.addr_signals())
         best = None
         for banks in self._bank_sets(board):
             if not {bank for bank, _ in fixed.values()} <= set(banks):
                 continue
-            for addr_bank, addr_lanes in self._addr_choices(board, banks):
-                taken = {(addr_bank, t) for t in addr_lanes} | self._held_addr_lanes(board)
+            for addr_bank, addr_lanes in self._addr_choices(board, banks, started):
+                taken = {(addr_bank, t) for t in addr_lanes} | started
                 if taken & set(fixed.values()):
                     continue
-                free = [(b, t) for b in banks for t in range(4) if (b, t) not in taken and (b, t) not in fixed.values()]
-                free = [lane for lane in free if loose and self._fits_byte(board, lane, loose[0])]
-                if len(free) < len(loose):
+                picked = [lane for lane in usable if lane[0] in banks and lane not in taken][:len(loose)]
+                if len(picked) < len(loose):
                     continue
-                picked = sorted(free, key=self._lane_cost)[:len(loose)]
                 addr = self._addr_pins(board, addr_bank, addr_lanes)
                 cost = (BYTE_BALLS * sum(self._lane_cost(lane) for lane in [*picked, *fixed.values()])
                         + n_addr * mean(self.cost(p) for p in addr))
@@ -181,10 +184,14 @@ class Dram(Block):
                     out[k] = (pin.bank, pin.lane)
         return out
 
-    def _held_addr_lanes(self, board):
-        """Lanes closed to data because an address ball sits there. DDR4 may put one on N1 or N12 of a data lane."""
-        held = [pin for s in self.addr_signals() if (pin := board.pin(s.port))]
-        return {(p.bank, p.lane) for p in held if not self._may_join_data(p)}
+    def _started_addr_lanes(self, board, data_lanes):
+        """Lanes that already hold address balls. A ball on N1 or N12 of a data lane does not claim that lane."""
+        out = set()
+        for s in self.addr_signals():
+            pin = board.pin(s.port)
+            if pin and not (self._may_join_data(pin) and (pin.bank, pin.lane) in data_lanes.values()):
+                out.add((pin.bank, pin.lane))
+        return out
 
     def _bank_sets(self, board):
         """Candidate groups of one to three adjacent banks in one I/O column."""
@@ -198,22 +205,26 @@ class Dram(Block):
         runs = [ok[i:i + n] for n in (1, 2, 3) for i in range(len(ok) - n + 1)]
         return [r for r in runs if r[-1] - r[0] == len(r) - 1 and len({self.package.column(b) for b in r}) == 1]
 
-    def _addr_choices(self, board, banks):
+    def _addr_choices(self, board, banks, started):
         """[(bank, lanes)] with room for the address signals that still need a ball."""
         todo = board.missing(self.addr_signals())
-        candidates = [banks[1]] if len(banks) == 3 else banks
-        if wanted := self.opt["addr_bank"]:
-            candidates = [b for b in candidates if b == wanted]
         held = {pin.bank for s in self.addr_signals() if not is_reset(s) and (pin := board.pin(s.port))}
-        candidates = [b for b in candidates if held <= {b}]
-        if not todo:
-            groups = [()]
-        elif self.opt["addr_lanes"]:
-            groups = [tuple(sorted(self.opt["addr_lanes"]))]
-        else:
-            groups = [group for n in (1, 2, 3, 4) for group in combinations(range(4), n)]
-        return [(b, group) for b in candidates for group in groups
-                if sum(len(self._free(board, (b, t))) for t in group) >= len(todo)]
+        out = []
+        for bank in banks:
+            if len(banks) == 3 and bank != banks[1]:
+                continue
+            if self.opt["addr_bank"] not in (None, bank) or not held <= {bank}:
+                continue
+            for lanes in self._addr_lane_sets(bank, started) if todo else [()]:
+                if sum(len(self._free(board, (bank, t))) for t in lanes) >= len(todo):
+                    out.append((bank, lanes))
+        return out
+
+    def _addr_lane_sets(self, bank, started):
+        if wanted := self.opt["addr_lanes"]:
+            return [tuple(sorted(wanted))]
+        sets = [lanes for n in (1, 2, 3, 4) for lanes in combinations(range(4), n)]
+        return [lanes for lanes in sets if {t for b, t in started if b == bank} <= set(lanes)]
 
     def _fits_byte(self, board, lane, k):
         todo = Counter(s.role for s in board.missing(self.byte_signals(k)))
