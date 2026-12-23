@@ -73,7 +73,11 @@ def cmd_pins(args: argparse.Namespace) -> int:
 
 
 def cmd_lanes(args: argparse.Namespace) -> int:
-    rows = lane_table(_lookup_board(args), args.bank)
+    board = _lookup_board(args)
+    rows = lane_table(board, args.bank)
+    if args.map:
+        from .render_lanes import draw_lanes            # matplotlib is slow to import
+        draw_lanes(board, rows, Path(args.map))
     text = [{key: " ".join(value) if isinstance(value, list) else value for key, value in row.items()} for row in rows]
     _show(args, rows, _table(text, COLUMNS))
     return 0
@@ -166,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("target", help="part name or spec.yaml")
     p.add_argument("--pinout", help="also show what is used (needs a spec)")
     p.add_argument("--bank", type=int)
+    p.add_argument("--map", metavar="FILE", help="also draw the lanes on the package, e.g. lanes.png")
 
     p = command("plan", cmd_plan, "place every signal, check the result, write all outputs")
     p.add_argument("spec")

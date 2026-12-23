@@ -578,3 +578,10 @@ def test_lanes_agree_with_the_planner(tmp_path, part, kind):
         t = int(row["lane"][-1])
         assert (row["byte"] == "yes") == (d.blocks[0]._fits_byte(board, (row["bank"], t), 0)
                                           and (kind == "ddr3l" or row["type"] == "HP")), row["lane"]
+
+
+@pytest.mark.parametrize("part", ["xc7a100tfgg484", KU])
+def test_lanes_map_is_drawn(tmp_path, part):
+    picture = tmp_path / "lanes.png"
+    assert main(["lanes", part, "--map", str(picture)]) == 0
+    assert picture.read_bytes().startswith(b"\x89PNG")

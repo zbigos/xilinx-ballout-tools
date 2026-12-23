@@ -11,7 +11,8 @@ It is built to be driven by an AI agent as well as by hand: every command has `-
 what to change, and [AGENTS.md](AGENTS.md) explains the workflow.
 
 **On this page:** [quick start](#quick-start) · [describing a design](#describing-a-design) ·
-[what you get](#what-you-get) · [commands](#commands) · [all spec keys](#all-spec-keys) · [other parts](#other-parts) ·
+[what you get](#what-you-get) · [commands](#commands) ·
+[asking about a chip](#asking-about-a-chip) · [all spec keys](#all-spec-keys) · [other parts](#other-parts) ·
 [limits](#limits) · [examples](#examples)
 
 ## Quick start
@@ -137,6 +138,25 @@ The top of `report.md` for the spec above ([full report](docs/readme_report.md))
 
 `PART` can be a part name or a spec file. Exit codes: 0 legal, 1 rule errors, 2 bad spec or no solution. The rules are
 listed in [docs/rules.md](docs/rules.md).
+
+## Asking about a chip
+
+You can look around a part before writing any spec:
+
+| Question | Command |
+|---|---|
+| Which banks and transceivers does it have? | `ballout banks xc7a100tfgg484` |
+| Which DQ groups does it have, and where does a DRAM byte fit? | `ballout lanes xc7a100tfgg484 --map lanes.png` |
+| Which clock-capable balls are in bank 35? | `ballout pins xc7a100tfgg484 --bank 35 --clock` |
+| What is ball P5? | `ballout pins xc7a100tfgg484 --ball P5` |
+
+`lanes` prints a table, and `--map` draws it. Each colour is one DQ group:
+
+![Byte lanes of the XC7A100T-FGG484](docs/img/lanes_a7.png)
+
+Grey groups can't take a DRAM byte. Here they hold configuration balls, which stay free unless the spec sets
+`use_config_pins`. Pass a spec and `--pinout` instead of a part name to see which groups a design uses and which are
+still open.
 
 ## All spec keys
 

@@ -8,6 +8,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.colors import to_rgba
+from matplotlib.figure import Figure
 from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Polygon
@@ -42,28 +43,35 @@ SCATTERED = {"config", "strap", "gpio", "clock"}      # groups of only these rol
 
 
 def draw(design: Design, board: Board, path: Path, pairs: bool = True) -> None:
-    package = design.package
     colours = _colours(design)
-    size = 0.5 * max(package.cols, package.rows) + 1
-    fig, ax = plt.subplots(figsize=(size, size))
-
+    fig, ax = new_map(design.package, design.title or design.package.name)
     looks = _draw_balls(ax, board, colours)
-    for bank, pins in package.io_banks.items():
-        _watermark(ax, bank, pins)
-    for quad, contents in package.gt.items():
-        _watermark(ax, quad, [p for channel in contents.channels.values() for p in channel.values()])
     pair_colours = _draw_pairs(ax, board, colours) if pairs else []
     _draw_groups(ax, design, board, colours)
+    draw_legend(ax, looks, pair_colours)
+    save_map(fig, path.with_suffix(".png"), path.with_suffix(".pdf"))
 
+
+def new_map(package: Package, title: str) -> tuple[Figure, Axes]:
+    """An empty top view of the package, with the bank and quad numbers in the background."""
+    size = 0.5 * max(package.cols, package.rows) + 1
+    fig, ax = plt.subplots(figsize=(size, size))
     ax.set(xlim=(0, package.cols + 1), ylim=(package.rows + 1, 0), aspect="equal",
            xticks=range(1, package.cols + 1), yticks=range(1, package.rows + 1))
     ax.set_yticklabels(package.row_names)
     ax.tick_params(labelsize=8)
     ax.grid(alpha=0.15)
-    ax.set_title(f"{design.title or package.name}\n{package.name}, top view", fontsize=11, pad=10)
-    _draw_legend(ax, looks, pair_colours)
-    for suffix in (".png", ".pdf"):
-        fig.savefig(path.with_suffix(suffix), dpi=110, bbox_inches="tight")
+    ax.set_title(f"{title}\n{package.name}, top view", fontsize=11, pad=10)
+    for bank, pins in package.io_banks.items():
+        _watermark(ax, bank, pins)
+    for quad, contents in package.gt.items():
+        _watermark(ax, quad, [p for channel in contents.channels.values() for p in channel.values()])
+    return fig, ax
+
+
+def save_map(fig: Figure, *paths: Path) -> None:
+    for path in paths:
+        fig.savefig(path, dpi=110, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -90,7 +98,7 @@ def _draw_balls(ax: Axes, board: Board, colours: dict[str, str]) -> dict[str, li
             look: Look = dict(s=170 if MARKER[kind] == "*" else 80, c=colours[_group(s)], marker=MARKER[kind],
                         edgecolors="black", linewidths=0.4)
         else:
-            kind = _unused_kind(p)
+            kind = unused_kind(p)
             look = UNUSED[kind][1]
         ax.scatter(p.col, p.row, zorder=3 if s else 2, **look)
         if look not in looks[kind]:
@@ -98,7 +106,7 @@ def _draw_balls(ax: Axes, board: Board, colours: dict[str, str]) -> dict[str, li
     return looks
 
 
-def _unused_kind(pin: Pin) -> str:
+def unused_kind(pin: Pin) -> str:
     if pin.is_vref:
         return "vref"
     if pin.is_io:
@@ -113,11 +121,11 @@ def _unused_kind(pin: Pin) -> str:
 
 
 def _watermark(ax: Axes, text: object, pins: list[Pin]) -> None:
-    x, y = _centre(pins)
+    x, y = centre(pins)
     ax.text(x, y + 0.6, str(text), fontsize=20, weight="bold", ha="center", va="center", alpha=0.2, zorder=4)
 
 
-def _centre(pins: list[Pin]) -> Point:
+def centre(pins: list[Pin]) -> Point:
     return sum(p.col for p in pins) / len(pins), sum(p.row for p in pins) / len(pins)
 
 
@@ -135,7 +143,7 @@ def _draw_pairs(ax: Axes, board: Board, colours: dict[str, str]) -> list[str]:
     used = []
     for p, n, s in _pairs(board):
         colour = colours[_group(s)]
-        ax.add_patch(Polygon(_region([p, n], r=0.36), closed=True, zorder=2.5, **_pair_style(colour)))
+        ax.add_patch(Polygon(region([p, n], r=0.36), closed=True, zorder=2.5, **_pair_style(colour)))
         if colour not in used:
             used.append(colour)
     return used
@@ -157,19 +165,19 @@ def _draw_groups(ax: Axes, design: Design, board: Board, colours: dict[str, str]
             continue
         colour, is_addr = colours[group], "addr" in roles
         if roles != {"sysclk"}:                       # one pair: the label is enough
-            ax.add_patch(Polygon(_region(pins), closed=True, fc=colour, ec=colour, alpha=0.07 if is_addr else 0.14,
+            ax.add_patch(Polygon(region(pins), closed=True, fc=colour, ec=colour, alpha=0.07 if is_addr else 0.14,
                                  lw=1.8, ls="--" if is_addr else "-", zorder=1))
         text = group.replace(" ", "\n", 1)
         if captions.get(group):
             text += f"\n{captions[group]}"
-        x, y = _label_spot(pins, busy, labels, text, design.package)
-        cx, cy = _centre(pins)
+        x, y = label_spot(pins, busy, labels, text, design.package)
+        cx, cy = centre(pins)
         ax.plot([x, cx], [y, cy], color=colour, lw=1, zorder=5)
         ax.text(x, y, text, fontsize=9, weight="bold", ha="center", va="center", zorder=6,
                 bbox=dict(boxstyle="round,pad=0.15", fc="white", ec=colour, alpha=0.92, lw=1))
 
 
-def _region(pins: list[Pin], r: float = 0.48) -> list[Point]:
+def region(pins: list[Pin], r: float = 0.48) -> list[Point]:
     """Outline around circles of radius r on these balls."""
     circle = [(r * math.cos(t * math.pi / 8), r * math.sin(t * math.pi / 8)) for t in range(16)]
     return _hull([(p.col + dx, p.row + dy) for p in pins for dx, dy in circle])
@@ -193,10 +201,10 @@ def _half_hull(points: list[Point]) -> list[Point]:
     return out[:-1]
 
 
-def _label_spot(pins: list[Pin], busy: list[tuple[int, int, int]], labels: list[tuple[float, float, float, float]],
+def label_spot(pins: list[Pin], busy: list[tuple[int, int, int]], labels: list[tuple[float, float, float, float]],
                 text: str, package: Package) -> Point:
     """Position near the group that covers few assigned balls, no clocks and no other label. Adds itself to labels."""
-    cx, cy = _centre(pins)
+    cx, cy = centre(pins)
     lines = text.split("\n")
     w, h = 0.085 * max(map(len, lines)) + 0.1, 0.2 * len(lines) + 0.05      # half size, in balls
 
@@ -214,7 +222,7 @@ def _label_spot(pins: list[Pin], busy: list[tuple[int, int, int]], labels: list[
     return x, y
 
 
-def _draw_legend(ax: Axes, looks: dict[str, list[Look]], pair_colours: list[str]) -> None:
+def draw_legend(ax: Axes, looks: dict[str, list[Look]], pair_colours: list[str]) -> None:
     """Shape is the kind of signal, colour the group: show each kind in up to LEGEND_COLOURS of its colours."""
     names = LABEL | {kind: label for kind, (label, _) in UNUSED.items()}
     handles: list[tuple[Any, ...]] = []
