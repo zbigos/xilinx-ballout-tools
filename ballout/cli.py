@@ -8,6 +8,7 @@ from typing import Any
 
 from . import outputs, spec
 from .checks import check
+from .lanes import COLUMNS, lane_table
 from .model import Board, Design, PlanError
 from .planner import plan
 
@@ -68,6 +69,13 @@ def cmd_pins(args: argparse.Namespace) -> int:
                          partner=partner.ball if partner else None, clock=p.clock_capable,
                          port=signal.port if signal else None))
     _show(args, rows, _table(rows, ["ball", "function", "bank", "type", "lane", "partner", "clock", "port"]))
+    return 0
+
+
+def cmd_lanes(args: argparse.Namespace) -> int:
+    rows = lane_table(_lookup_board(args), args.bank)
+    text = [{key: " ".join(value) if isinstance(value, list) else value for key, value in row.items()} for row in rows]
+    _show(args, rows, _table(text, COLUMNS))
     return 0
 
 
@@ -153,6 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lane", type=int)
     p.add_argument("--clock", action="store_true", help="clock-capable only")
     p.add_argument("--free", action="store_true", help="only balls the planner may still use")
+
+    p = command("lanes", cmd_lanes, "list byte lanes: DQS, DM and DQ balls, and whether a DRAM byte fits")
+    p.add_argument("target", help="part name or spec.yaml")
+    p.add_argument("--pinout", help="also show what is used (needs a spec)")
+    p.add_argument("--bank", type=int)
 
     p = command("plan", cmd_plan, "place every signal, check the result, write all outputs")
     p.add_argument("spec")

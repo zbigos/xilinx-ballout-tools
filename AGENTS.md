@@ -9,6 +9,7 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
    which side of the FPGA each connector or memory sits on. Ask the user for anything that changes the pinout and
    that you cannot find. The board side is the one people forget to mention.
 2. **Look at the part.** `ballout banks PART --json` gives bank types, sides, columns and transceiver quads.
+   For DRAM, `ballout lanes PART --json` lists every byte lane (DQ group) and whether a byte fits in it.
    If there is no package file for the part, see [Getting a package file](#getting-a-package-file). Do not substitute a
    similar part.
 3. **Write a spec** (`docs/spec.md`). Start loose: name, kind, size, `edge`. Leave banks and lanes to the planner.
@@ -100,7 +101,7 @@ from another part. `ballout` exports delays but does not check lengths.
 
 - `ballout/package.py` parses AMD files, `model.py` holds shared types (`Signal`, `Design`, `Board`, `Block`), `iostd.py` the
   I/O standards, `planner.py` the placement order, `blocks/` has one file per interface,
-  `checks.py` has the rules for every design, `outputs.py` and `render.py` write files.
+  `checks.py` has the rules for every design, `outputs.py` and `render.py` write files, `lanes.py` describes byte lanes.
 - A block's `check()` must judge a pinout on its own and never call or trust `place()`. That separation is what makes
   hand edits safe.
 - A new interface is a `Block` subclass with `signals`, `place` and `check`, registered in `blocks/__init__.py`.

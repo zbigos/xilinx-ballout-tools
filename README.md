@@ -132,6 +132,7 @@ The top of `report.md` for the spec above ([full report](docs/readme_report.md))
 | `ballout check SPEC PINOUT` | check any `pinout.csv`, including one edited by hand |
 | `ballout render SPEC PINOUT -o DIR` | rewrite the other files after an edit |
 | `ballout banks PART` | list I/O banks and transceiver quads |
+| `ballout lanes PART --bank 35` | list byte lanes (DQ groups): DQS, DM and DQ balls, and whether a DRAM byte still fits |
 | `ballout pins PART --bank 35 --clock` | look up balls: function, byte lane, pair partner |
 
 `PART` can be a part name or a spec file. Exit codes: 0 legal, 1 rule errors, 2 bad spec or no solution. The rules are
