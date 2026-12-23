@@ -70,12 +70,14 @@ Versal, and families before the 7 series, are not supported.
 
 ## Working on this repo
 
-- `ballout/package.py` parses AMD files, `model.py` holds shared types, `blocks/` has one file per interface,
+- `ballout/package.py` parses AMD files, `model.py` holds shared types (`Signal`, `Design`, `Board`, `Block`), `iostd.py` the
+  I/O standards, `planner.py` the placement order, `blocks/` has one file per interface,
   `checks.py` has the rules for every design, `outputs.py` and `render.py` write files.
 - A block's `check()` must judge a pinout on its own and never call or trust `place()`. That separation is what makes
   hand edits safe.
 - A new interface is a `Block` subclass with `signals`, `place` and `check`, registered in `blocks/__init__.py`.
 - Every rule needs a test that breaks it, an entry in `docs/rules.md` and, where possible, the AMD document it is from.
 - After changing an example or the drawing, re-run `plan` on it, copy the map to `docs/img/` and update its config in the README.
+- Keep the type hints: `mypy --strict ballout` (with `types-PyYAML`) should pass.
 - Run `pytest` before committing. `tests/golden_a7_ddr3.csv` is a real board: if it changes, the change is a bug unless
   you can explain it.
