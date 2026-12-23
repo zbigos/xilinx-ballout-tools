@@ -9,6 +9,8 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
    which side of the FPGA each connector or memory sits on. Ask the user for anything that changes the pinout and
    that you cannot find. The board side is the one people forget to mention.
 2. **Look at the part.** `ballout banks PART --json` gives bank types, sides, columns and transceiver quads.
+   For DRAM, `ballout lanes PART --json` lists every byte lane (DQ group) and whether a byte fits in it.
+   Add `--map lanes.png` for a picture, to look at yourself or show the user.
    If there is no package file for the part, see [Getting a package file](#getting-a-package-file). Do not substitute a
    similar part.
 3. **Write a spec** (`docs/spec.md`). Start loose: name, kind, size, `edge`. Leave banks and lanes to the planner.
@@ -112,6 +114,7 @@ from another part. `ballout` exports delays but does not check lengths.
   | `blocks/gt.py`, `ioserdes.py`, `gpio.py`, `qspi.py` | one interface each |
   | `blocks/dram/` | `block.py` options and signals, `lanes.py` byte lanes, `planning.py` placement, `checking.py` rules |
   | `outputs.py`, `render.py` | the files written: tables, XDC and report; the ball map |
+  | `lanes.py`, `render_lanes.py` | the byte lane table and its map |
   | `cli.py` | the commands |
 
 - Tests are grouped the same way in `tests/`; `helpers.py` has the example blocks and shortcuts they share.
