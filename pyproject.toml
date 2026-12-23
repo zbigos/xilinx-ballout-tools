@@ -16,8 +16,8 @@ test = ["pytest"]
 [project.scripts]
 ballout = "ballout.cli:main"
 
-[tool.setuptools]
-packages = ["ballout", "ballout.blocks"]
+[tool.setuptools.packages.find]
+include = ["ballout*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

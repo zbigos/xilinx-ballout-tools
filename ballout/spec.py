@@ -7,8 +7,9 @@ from typing import Any
 import yaml
 
 from .blocks import KINDS
+from .blocks.base import Block
 from .blocks.gt import Transceivers
-from .model import Block, Design
+from .model import Design
 from .package import Package
 
 DOWNLOADS = "https://www.amd.com/en/developer/resources/adaptive-socs-and-fpgas/package-pinout-files.html"

@@ -1,7 +1,7 @@
 """Describe the byte lanes (DQ groups) of a part: which balls each one offers a DRAM byte, and whether one fits."""
 from typing import Any
 
-from .blocks.dram import POSITIONS
+from .blocks.dram.lanes import POSITIONS
 from .model import Board
 from .package import Pin
 

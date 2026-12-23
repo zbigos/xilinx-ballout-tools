@@ -1,5 +1,5 @@
 """Interface types. Register a new one here and it works in specs, plans, checks and drawings."""
-from ..model import Block
+from .base import Block
 from .dram import Dram
 from .gpio import Gpio
 from .gt import Transceivers

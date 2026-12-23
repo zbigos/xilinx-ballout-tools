@@ -1,8 +1,9 @@
 """Everything else: LEDs, UARTs, resets, oscillators, SPI, headers."""
 from typing import Any
 
-from ..model import REQUIRED, Block, Board, PlanError, Signal, diff, free_pairs, free_singles, is_count, ports_of
+from ..model import Board, Finding, PlanError, Signal, diff, free_pairs, free_singles, ports_of
 from ..package import Package, Pin
+from .base import REQUIRED, Block, is_count
 
 SIGNAL_OPTIONS = {"count", "dir", "std", "clock", "diff", "diff_term"}
 
@@ -75,3 +76,6 @@ class Gpio(Block):
 
         for signal, pin in zip(port, min(sites, key=preference)):
             board.place(signal, pin)
+
+    def check(self, board: Board) -> list[Finding]:
+        return []                # the rules for every design (ballout/checks.py) cover plain I/O
