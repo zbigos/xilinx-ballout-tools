@@ -42,12 +42,10 @@ class Finding:
     def as_dict(self): return asdict(self)
 
 
-def diff(port, **kw):
-    """Two Signals from a base name: rx[3] -> rx_p[3], rx_n[3]. suffix sets the endings (default _p, _n)."""
-    sp, sn = kw.pop("suffix", ("_p", "_n"))
-    base, _, idx = port.partition("[")
-    idx = "[" + idx if idx else ""
-    p, n = base + sp + idx, base + sn + idx
+def diff(port, suffix=("_p", "_n"), **kw):
+    """The two Signals of a differential port: rx[3] -> rx_p[3], rx_n[3]."""
+    base, bracket, index = port.partition("[")
+    p, n = (base + end + bracket + index for end in suffix)
     return [Signal(p, pol="P", mate=n, **kw), Signal(n, pol="N", mate=p, **kw)]
 
 

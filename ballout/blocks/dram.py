@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from statistics import fmean as mean
 
-from ..model import REQUIRED, Block, PlanError, Signal, free_pairs
+from ..model import REQUIRED, Block, PlanError, Signal, diff, free_pairs
 
 TYPES = {           # data standard, address standard, families
     "ddr3": ("SSTL15", "SSTL15", ("7series",)),
@@ -53,56 +53,51 @@ class Dram(Block):
     def __init__(self, opts, package):
         super().__init__(opts, package)
         o = self.opt
-        if o["type"] not in TYPES: raise ValueError(f"{self.name}: type must be one of {sorted(TYPES)}")
+        if o["type"] not in TYPES:
+            raise ValueError(f"{self.name}: type must be one of {sorted(TYPES)}")
         self.data_std, self.addr_std, families = TYPES[o["type"]]
         if package.family not in families:
             raise ValueError(f"{self.name}: {o['type']} is supported on {'/'.join(families)}, not {package.family}")
-        if o["width"] % 8 or not 8 <= o["width"] <= 80:
+        if o["width"] % 8 or o["width"] > 80:
             raise ValueError(f"{self.name}: width must be a multiple of 8, up to 80")
-        self.nbytes, self.ddr4 = o["width"] // 8, o["type"] == "ddr4"
-        self.prefix = o["prefix"] if o["prefix"] is not None else f"{self.name}_"
+        self.nbytes = o["width"] // 8
+        self.ddr4 = o["type"] == "ddr4"
+        self.addr_bits = o["addr_bits"] or (17 if self.ddr4 else 16)
+        self.diff_suffix = ("_t", "_c") if self.ddr4 else ("_p", "_n")
+        self.prefix = f"{self.name}_" if o["prefix"] is None else o["prefix"]
         if o["byte_lanes"] and len(o["byte_lanes"]) != self.nbytes:
             raise ValueError(f"{self.name}: byte_lanes needs {self.nbytes} entries")
         if o["addr_near"] and len(o["addr_near"]) != 2:
             raise ValueError(f"{self.name}: addr_near must be [column, row]")
 
     # ---------------------------------------------------------------- signals
-    def _ends(self): return ("dqs_t", "dqs_c", "ck_t", "ck_c") if self.ddr4 else ("dqs_p", "dqs_n", "ck_p", "ck_n")
-
     def byte_signals(self, k):
-        pre, (dp, dn, *_) = self.prefix, self._ends()
-        kw = dict(block=self.name, dir="inout", group=f"{self.name} byte {k}")
-        a, b = f"{pre}{dp}[{k}]", f"{pre}{dn}[{k}]"
-        out = [Signal(a, role="dqs", std="DIFF_" + self.data_std, pol="P", mate=b, **kw),
-               Signal(b, role="dqs", std="DIFF_" + self.data_std, pol="N", mate=a, **kw)]
-        out += [Signal(f"{pre}dq[{8 * k + i}]", role="dq", std=self.data_std, **kw) for i in range(8)]
+        common = dict(block=self.name, group=f"{self.name} byte {k}")
+        out = diff(f"{self.prefix}dqs[{k}]", self.diff_suffix, role="dqs", dir="inout",
+                   std="DIFF_" + self.data_std, **common)
+        out += [Signal(f"{self.prefix}dq[{8 * k + i}]", role="dq", dir="inout", std=self.data_std, **common)
+                for i in range(8)]
         if self.opt["dm"]:
-            name = "dm_dbi_n" if self.ddr4 else "dm"
-            out.append(Signal(f"{pre}{name}[{k}]", role="dm", std=self.data_std,
-                              **(kw if self.ddr4 else kw | dict(dir="out"))))
+            name, direction = ("dm_dbi_n", "inout") if self.ddr4 else ("dm", "out")
+            out.append(Signal(f"{self.prefix}{name}[{k}]", role="dm", dir=direction, std=self.data_std, **common))
         return out
 
     def addr_signals(self):
-        pre, (*_, cp, cn) = self.prefix, self._ends()
-        kw = dict(block=self.name, dir="out", group=f"{self.name} addr/cmd")
-        a, b = f"{pre}{cp}[0]", f"{pre}{cn}[0]"
-        ck = [Signal(a, role="ck", std="DIFF_" + self.addr_std, pol="P", mate=b, **kw),
-              Signal(b, role="ck", std="DIFF_" + self.addr_std, pol="N", mate=a, **kw)]
+        names = [f"{'adr' if self.ddr4 else 'addr'}[{i}]" for i in range(self.addr_bits)]
         if self.ddr4:
-            names = ([f"adr[{i}]" for i in range(self.opt["addr_bits"] or 17)] + ["ba[0]", "ba[1]"]
-                     + [f"bg[{i}]" for i in range(self.opt["bg_bits"])]
-                     + ["act_n", "cs_n[0]", "odt[0]", "cke[0]", "reset_n"])
+            names += ["ba[0]", "ba[1]"] + [f"bg[{i}]" for i in range(self.opt["bg_bits"])] + ["act_n"]
         else:
-            names = ([f"addr[{i}]" for i in range(self.opt["addr_bits"] or 16)] + [f"ba[{i}]" for i in range(3)]
-                     + ["ras_n", "cas_n", "we_n", "cs_n[0]", "odt[0]", "cke[0]", "reset_n"])
-        return ck + [Signal(pre + n, role="addr", std=self.addr_std, **kw) for n in names]
+            names += ["ba[0]", "ba[1]", "ba[2]", "ras_n", "cas_n", "we_n"]
+        names += ["cs_n[0]", "odt[0]", "cke[0]", "reset_n"]
+        common = dict(block=self.name, dir="out", group=f"{self.name} addr/cmd")
+        ck = diff(f"{self.prefix}ck[0]", self.diff_suffix, role="ck", std="DIFF_" + self.addr_std, **common)
+        return ck + [Signal(self.prefix + name, role="addr", std=self.addr_std, **common) for name in names]
 
     def clock_signals(self):
-        if not self.opt["sys_clk"]: return []
-        a, b = f"{self.name}_sys_clk_p", f"{self.name}_sys_clk_n"
-        kw = dict(block=self.name, role="sysclk", dir="in", std="DIFF_" + self.addr_std, clock=True,
-                  group=f"{self.name} sys_clk in")
-        return [Signal(a, pol="P", mate=b, **kw), Signal(b, pol="N", mate=a, **kw)]
+        if not self.opt["sys_clk"]:
+            return []
+        return diff(f"{self.name}_sys_clk", block=self.name, role="sysclk", dir="in", std="DIFF_" + self.addr_std,
+                    clock=True, group=f"{self.name} sys_clk in")
 
     def signals(self):
         data = [s for k in range(self.nbytes) for s in self.byte_signals(k)]
@@ -317,71 +312,91 @@ class Dram(Block):
 
     # --------------------------------------------------------------- checking
     def check(self, board):
-        out, data_lanes = [], {}
-        err = lambda rule, msg, *ports: out.append(self.error(rule, msg, *ports, board=board))
-        for k in range(self.nbytes):
-            sig = [(s, board.pin(s.port)) for s in self.byte_signals(k)]
-            sig = [(s, p) for s, p in sig if p and p.is_io]
-            if not sig: continue
-            home = {(p.bank, p.lane) for _, p in sig}
-            if len(home) > 1:
-                err("DRAM_BYTE_SPLIT", f"byte {k} is spread over {', '.join(lane_name(l) for l in sorted(home, key=str))}; "
-                    "DQ, DQS and DM of a byte must share one byte lane", *(s.port for s, _ in sig))
-            for lane in home:
-                if data_lanes.setdefault(lane, k) != k:
-                    err("DRAM_LANE_SHARED", f"bytes {data_lanes[lane]} and {k} both use lane {lane_name(lane)}")
-            for s, p in sig: self._check_byte_pin(s, p, err)
-        ports = [(s, board.pin(s.port)) for s in self.addr_signals()]
-        ports = [(s, p) for s, p in ports if p and p.is_io]
-        core = [(s, p) for s, p in ports if not is_reset(s)]
+        out = []
+
+        def err(rule, message, *ports):
+            out.append(self.error(rule, message, *ports, board=board))
+
+        data_lanes = self._check_bytes(board, err)
+        addr = self._on_io(board, self.addr_signals())
+        for s, p in addr:
+            if (p.bank, p.lane) in data_lanes and not self._may_join_data(p):
+                err("DRAM_ADDR_IN_DATA_LANE", f"{s.port} on {p.ball} sits in lane {lane_name((p.bank, p.lane))}, "
+                    f"which carries byte {data_lanes[p.bank, p.lane]}", s.port)
+            elif p.lane is None:
+                err("DRAM_ADDR_NO_LANE", f"{s.port} on {p.ball} ({p.func}) is not in a byte lane", s.port)
+
+        core = [(s, p) for s, p in addr if not is_reset(s)]
         addr_banks = {p.bank for _, p in core}
         if len(addr_banks) > 1:
             err("DRAM_ADDR_SPLIT", f"address/control is spread over banks {sorted(addr_banks)}; it must stay in one bank",
                 *(s.port for s, _ in core))
-        for s, p in ports:
-            if (p.bank, p.lane) in data_lanes and not self._may_join_data(p):
-                err("DRAM_ADDR_IN_DATA_LANE", f"{s.port} on {p.ball} sits in lane {lane_name((p.bank, p.lane))}, "
-                    f"which carries byte {data_lanes[(p.bank, p.lane)]}", s.port)
-            elif p.lane is None:
-                err("DRAM_ADDR_NO_LANE", f"{s.port} on {p.ball} ({p.func}) is not in a byte lane", s.port)
         for lane in sorted(data_lanes.keys() | {(p.bank, p.lane) for _, p in core}, key=str):
             for other in sorted(self._other_drams(board, lane)):
                 err("DRAM_LANE_SHARED", f"lane {lane_name(lane)} also carries signals of {other}; "
                     "two memory controllers cannot share a byte lane")
-        self._check_banks({b for b, _ in data_lanes} | addr_banks, addr_banks, board, err)
+        if banks := {bank for bank, _ in data_lanes} | addr_banks:
+            self._check_banks(banks, addr_banks, err)
+            self._check_vrp(banks, board, err)
+            self._check_clock(banks, board, err)
         return out
+
+    def _on_io(self, board, signals):
+        """[(signal, pin)] for the signals that sit on an ordinary I/O ball."""
+        return [(s, pin) for s in signals if (pin := board.pin(s.port)) and pin.is_io]
 
     def _may_join_data(self, pin):
         """DDR4: address signals may use the two balls of a data lane that the byte leaves over."""
         return self.ddr4 and pin.lane_pos in LEFT_OVER
 
-    def _check_byte_pin(self, s, p, err):
-        if not self.ddr4:
-            if s.role == "dqs" and not p.is_dqs:
-                err("DRAM_DQS_PIN", f"{s.port} is on {p.ball} ({p.func}); it must use the lane's DQS pair", s.port)
-            return
-        allowed = POSITIONS[s.role]
-        if p.lane_pos not in allowed:
-            err("DRAM_LANE_POSITION", f"{s.port} is on N{p.lane_pos} ({p.ball}); {s.role} must use "
-                + "/".join(f"N{n}" for n in allowed), s.port)
+    def _check_bytes(self, board, err):
+        """Check every byte on its own. Returns {lane: byte}."""
+        data_lanes = {}
+        for k in range(self.nbytes):
+            placed = self._on_io(board, self.byte_signals(k))
+            home = {(p.bank, p.lane) for _, p in placed}
+            if len(home) > 1:
+                err("DRAM_BYTE_SPLIT", f"byte {k} is spread over {', '.join(map(lane_name, sorted(home, key=str)))}; "
+                    "DQ, DQS and DM of a byte must share one byte lane", *(s.port for s, _ in placed))
+            for lane in home:
+                if data_lanes.setdefault(lane, k) != k:
+                    err("DRAM_LANE_SHARED", f"bytes {data_lanes[lane]} and {k} both use lane {lane_name(lane)}")
+            for s, p in placed:
+                self._check_byte_pin(s, p, err)
+        return data_lanes
 
-    def _check_banks(self, banks, addr_banks, board, err):
-        pk = self.package
-        if not banks: return
-        lo, hi = min(banks), max(banks)
-        if len({pk.column(b) for b in banks}) > 1 or hi - lo != len(banks) - 1:
+    def _check_byte_pin(self, s, p, err):
+        if self.ddr4:
+            allowed = POSITIONS[s.role]
+            if p.lane_pos not in allowed:
+                err("DRAM_LANE_POSITION", f"{s.port} is on N{p.lane_pos} ({p.ball}); {s.role} must use "
+                    + "/".join(f"N{n}" for n in allowed), s.port)
+        elif s.role == "dqs" and not p.is_dqs:
+            err("DRAM_DQS_PIN", f"{s.port} is on {p.ball} ({p.func}); it must use the lane's DQS pair", s.port)
+
+    def _check_banks(self, banks, addr_banks, err):
+        first, last = min(banks), max(banks)
+        if len({self.package.column(b) for b in banks}) > 1 or last - first != len(banks) - 1:
             err("DRAM_BANKS_NOT_ADJACENT", f"banks {sorted(banks)} must be adjacent and in one I/O column")
-        if len(banks) > 3: err("DRAM_TOO_MANY_BANKS", f"{len(banks)} banks used; an interface spans at most 3")
-        if len(banks) == 3 and addr_banks and addr_banks != {lo + 1}:
-            err("DRAM_ADDR_NOT_MIDDLE", f"address/control is in bank {sorted(addr_banks)}; with three banks it must be the middle one ({lo + 1})")
-        if self.ddr4 and (bad := [b for b in banks if pk.bank_type(b) != "HP"]):
+        if len(banks) > 3:
+            err("DRAM_TOO_MANY_BANKS", f"{len(banks)} banks used; an interface spans at most 3")
+        if len(banks) == 3 and addr_banks and addr_banks != {first + 1}:
+            err("DRAM_ADDR_NOT_MIDDLE", f"address/control is in bank {sorted(addr_banks)}; "
+                f"with three banks it must be the middle one ({first + 1})")
+        if self.ddr4 and (bad := [b for b in banks if self.package.bank_type(b) != "HP"]):
             err("DRAM_BANK_TYPE", f"DDR4 needs HP banks; {sorted(bad)} are not")
-        for b in banks:
-            vr = [p for p in pk.io_banks[b] if p.is_vr and p.ball in board.signal_at]
-            if vr and not self.opt["dci_cascade"]:
-                err("DRAM_VRP_USED", f"{', '.join(p.ball for p in vr)} in bank {b} is needed for the DCI reference resistor "
-                    "(or set dci_cascade: true)", *(board.signal_at[p.ball].port for p in vr))
-        for s in self.clock_signals():
-            p = board.pin(s.port)
-            if p and p.is_io and pk.column(p.bank) != pk.column(lo):
+
+    def _check_vrp(self, banks, board, err):
+        if self.opt["dci_cascade"]:
+            return
+        for bank in sorted(banks):
+            used = [p.ball for p in self.package.io_banks[bank] if p.is_vr and p.ball in board.signal_at]
+            if used:
+                err("DRAM_VRP_USED", f"{', '.join(used)} in bank {bank} is needed for the DCI reference resistor "
+                    "(or set dci_cascade: true)", *(board.signal_at[ball].port for ball in used))
+
+    def _check_clock(self, banks, board, err):
+        columns = {self.package.column(b) for b in banks}
+        for s, p in self._on_io(board, self.clock_signals()):
+            if self.package.column(p.bank) not in columns:
                 err("DRAM_SYSCLK_COLUMN", f"{s.port} is in bank {p.bank}, outside the interface's I/O column", s.port)
