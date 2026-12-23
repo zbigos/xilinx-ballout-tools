@@ -17,7 +17,10 @@ def plan(design, keep=None):
     board = Board(design)
     fixed = _with_mates(design.package, signals, kept) | _with_mates(design.package, signals, design.locks)
     for port, ball in fixed.items():
-        board.place(signals[port], design.package.by_ball[ball])
+        signal, pin = signals[port], design.package.by_ball[ball]
+        if (signal.std and not pin.is_io) or (signal.role in ("gt", "refclk") and not pin.is_gt):
+            raise PlanError(f"{port} is fixed to {ball} ({pin.func}), which cannot carry it")
+        board.place(signal, pin)
     for block in sorted(design.blocks, key=_freedom):
         block.place(board)
     return {port: board.ball_of[port] for port in signals}

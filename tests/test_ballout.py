@@ -373,6 +373,17 @@ def test_missing_part_says_where_to_get_it():
     with pytest.raises(ValueError, match="amd.com.*xc7k325tffg900pkg.txt"): spec.find_package("xc7k325tffg900")
 
 
+@pytest.mark.parametrize("pins", [
+    {"gt_txp[0]": "D8", "gt_txn[0]": "A3"},
+    {"rx_p[0]": "D8", "rx_n[0]": "A3", "rx_p[1]": "F13"},
+], ids=["gt", "ioserdes"])
+def test_locks_on_power_balls_are_refused(tmp_path, pins):
+    d = design_from(tmp_path, [RX, dict(name="gt", kind="gt", lanes=1)], pins=pins)
+    assert d.package.by_ball["D8"].func == "GND"
+    with pytest.raises(PlanError, match=r"\(GND\), which cannot carry it"):
+        plan(d)
+
+
 def test_a_locked_address_ball_fixes_the_address_bank(tmp_path):
     d = design_from(tmp_path, [DDR3], pins={"ddr3_addr[7]": "AB2"})
     p = plan(d)
