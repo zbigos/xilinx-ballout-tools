@@ -5,7 +5,7 @@ part: xc7a100tfgg484
 vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}
 
 blocks:
-  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left, sys_clk: true}
   - {name: pcie, kind: gt, lanes: 4}
   - {name: cam0, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: top}
   - {name: cam1, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: right}

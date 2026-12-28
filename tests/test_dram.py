@@ -42,13 +42,13 @@ def test_ddr4_rules(tmp_path):
     dict(width=32, addr_bank=48, edge="bottom"),
 ], ids=str)
 def test_ddr4_bank_options_give_a_legal_plan(tmp_path, options):
-    d = design_from(tmp_path, [dict(name="d", kind="dram", type="ddr4") | options], part=KU)
+    d = design_from(tmp_path, [dict(name="d", kind="dram", type="ddr4", sys_clk=True) | options], part=KU)
     assert check(d, plan(d)) == []
 
 
 @pytest.mark.parametrize("options", [dict(width=32, banks=[44, 46]), dict(width=72, addr_bank=44)], ids=str)
 def test_impossible_ddr4_banks_are_no_solution(tmp_path, options):
-    d = design_from(tmp_path, [dict(name="d", kind="dram", type="ddr4") | options], part=KU)
+    d = design_from(tmp_path, [dict(name="d", kind="dram", type="ddr4", sys_clk=True) | options], part=KU)
     with pytest.raises(PlanError, match="no set of adjacent banks"):
         plan(d)
 
@@ -87,8 +87,8 @@ def test_keep_accepts_address_on_the_spare_balls_of_a_data_lane(tmp_path):
 
 
 def test_two_controllers_never_share_a_byte_lane(tmp_path):
-    a = dict(name="a", kind="dram", type="ddr4", width=16, addr_bank=44, byte_lanes=["45.T0", "45.T1"])
-    b = dict(name="b", kind="dram", type="ddr4", width=16, addr_bank=45)
+    a = dict(name="a", kind="dram", type="ddr4", width=16, sys_clk=True, addr_bank=44, byte_lanes=["45.T0", "45.T1"])
+    b = dict(name="b", kind="dram", type="ddr4", width=16, sys_clk=True, addr_bank=45)
     d = design_from(tmp_path, [a, b], part=KU)
     with pytest.raises(PlanError, match="b: no set of adjacent banks"):
         plan(d)
@@ -109,3 +109,46 @@ def test_a_locked_address_ball_fixes_the_address_bank(tmp_path):
     d = design_from(tmp_path, [DDR3], pins={"ddr3_addr[7]": "AB2"})
     p = plan(d)
     assert check(d, p) == [] and d.package.by_ball[p["ddr3_ck_p[0]"]].bank == 34
+
+
+CLOCK = dict(name="board", kind="gpio", std="LVCMOS33", signals={"clk": {"clock": True}})
+
+
+def missing_clock(design, pinout):
+    return [f for f in check(design, pinout) if f.rule == "DRAM_NO_SYSCLK"]
+
+
+def test_warns_without_any_clock_for_the_controller(tmp_path):
+    d = design_from(tmp_path, [DDR3 | dict(sys_clk=False)])
+    [found] = missing_clock(d, plan(d))
+    assert found.level == "warning" and "T5/U5 (bank 34)" in found.message
+
+
+def test_a_clock_in_another_column_does_not_count(tmp_path):
+    d = design_from(tmp_path, [DDR3 | dict(sys_clk=False), CLOCK], pins={"clk": "W19"})
+    [found] = missing_clock(d, plan(d))
+    assert "clk is in bank 14, in another column" in found.message and found.balls == ("W19",)
+
+
+def test_a_plain_clock_in_the_column_is_enough(tmp_path):
+    clock = CLOCK | dict(std="SSTL135")
+    d = design_from(tmp_path, [DDR3 | dict(sys_clk=False), clock], pins={"clk": "T5"}, internal_vref=[34])
+    assert missing_clock(d, plan(d)) == []
+
+
+def test_a_receive_clock_cannot_run_the_controller(tmp_path):
+    rx = dict(name="rx", kind="ioserdes", dir="rx", lanes=1, std="LVDS_25", bank=35)
+    d = design_from(tmp_path, [DDR3 | dict(sys_clk=False, width=8, addr_bank=34), rx])
+    p = plan(d)
+    assert d.package.by_ball[p["rx_clk_p"]].bank == 35 and len(missing_clock(d, p)) == 1
+
+
+def test_two_controllers_may_share_a_system_clock(tmp_path):
+    a = dict(name="a", kind="dram", type="ddr4", width=16, addr_bank=44, sys_clk=True)
+    d = design_from(tmp_path, [a, dict(name="b", kind="dram", type="ddr4", width=16, addr_bank=46)], part=KU)
+    assert check(d, plan(d)) == []
+
+
+def test_a_system_clock_in_the_wrong_column(tmp_path):
+    d = design_from(tmp_path, [DDR3])
+    assert "DRAM_SYSCLK_COLUMN" in rules(d, plan(d) | {"ddr3_sys_clk_p": "W19", "ddr3_sys_clk_n": "W20"})

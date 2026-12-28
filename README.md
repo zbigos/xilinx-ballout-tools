@@ -45,6 +45,7 @@ blocks:
     type: ddr3l
     width: 16
     edge: left
+    sys_clk: true              # the memory controller needs its own clock input, near its banks
 
   - name: pcie                 # four lanes in reverse order, on the second reference clock
     kind: gt
@@ -200,7 +201,7 @@ DDR3 and DDR3L on 7 series, DDR4 on UltraScale and UltraScale+.
 | `addr_bits` | `15` | address lines |
 | `bg_bits` | `2` | DDR4 bank group bits |
 | `dm` | `false` | leave out the data mask |
-| `sys_clk` | `true` | also place the controller's reference clock |
+| `sys_clk` | `true` | also place the controller's system clock input, in the I/O column where it has to be |
 | `banks` | `[66, 67, 68]` | banks it may use |
 | `addr_bank` | `34` | bank for address/command |
 | `addr_lanes` | `[0, 1, 2]` | byte lanes for address/command |
@@ -307,7 +308,7 @@ part: xc7a100tfgg484
 vcco: {14: 3.3, 15: 2.5, 16: 2.5}
 
 blocks:
-  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left, sys_clk: true}
   - {name: gtp, kind: gt, lanes: 4}
   - {name: rx, kind: ioserdes, dir: rx, lanes: 8, factor: 8, std: LVDS_25, diff_term: true, edge: right}
   - {name: tx, kind: ioserdes, dir: tx, lanes: 8, factor: 8, std: LVDS_25, edge: right}
@@ -338,7 +339,7 @@ part: xc7a100tfgg484
 vcco: {13: 2.5, 14: 3.3, 15: 2.5, 16: 2.5}
 
 blocks:
-  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left}
+  - {name: ddr3, kind: dram, type: ddr3l, width: 16, edge: left, sys_clk: true}
   - {name: pcie, kind: gt, lanes: 4}
   - {name: cam0, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: top}
   - {name: cam1, kind: ioserdes, dir: rx, lanes: 4, factor: 10, std: LVDS_25, diff_term: true, bank: 16, edge: right}
@@ -391,7 +392,7 @@ title: XC7A100T, 2 x8 DDR3L (16 bit)
 part: xc7a100tfgg484
 vcco: {34: 1.35, 35: 1.35, 14: 3.3, 16: 3.3}
 
-pins: {clk100: W19, uart_tx: F13, uart_rx: F14}
+pins: {clk100: W19, ddr3_sys_clk_p: H4, uart_tx: F13, uart_rx: F14}
 
 blocks:
   - name: ddr3
@@ -403,6 +404,7 @@ blocks:
     addr_lanes: [0, 1, 2]
     byte_lanes: [35.T3, 35.T0]    # byte 0 (U2) next to the address block, byte 1 (U3) above it
     addr_near: [0, 17]
+    sys_clk: true                 # clk100 cannot do this job: bank 14 is in the other I/O column
   - {name: qspi, kind: qspi}
   - name: board
     kind: gpio

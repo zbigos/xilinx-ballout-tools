@@ -14,6 +14,8 @@ the board needs and judge the result. Never invent ball names or bank facts: loo
    If there is no package file for the part, see [Getting a package file](#getting-a-package-file). Do not substitute a
    similar part.
 3. **Write a spec** (`docs/spec.md`). Start loose: name, kind, size, `edge`. Leave banks and lanes to the planner.
+   Give every `dram` block `sys_clk: true`, unless its clock comes from another block. A board clock listed only under
+   `gpio` can end up in an I/O column where the memory controller cannot use it.
 4. **Plan.** `ballout plan spec.yaml -o out --json`. Read `findings`, and `mean_depth` / `max_depth` per block
    (ball rows from the board edge; lower escapes more easily).
 5. **Look at `out/ballmap.png`.** Check that groups face the right way and do not cross or enclose each other.

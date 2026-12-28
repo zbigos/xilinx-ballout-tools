@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = sorted((ROOT / "examples").glob("*.yaml"))
 
 # Specs of one block, to vary with `DDR3 | dict(...)`
-DDR3 = dict(name="ddr3", kind="dram", type="ddr3l", width=16)
+DDR3 = dict(name="ddr3", kind="dram", type="ddr3l", width=16, sys_clk=True)
 DDR4 = dict(name="ddr4", kind="dram", type="ddr4", width=72, sys_clk=True)
 RX = dict(name="rx", kind="ioserdes", dir="rx", lanes=4, std="LVDS_25")
 KU = "xcku035ffva1156"
