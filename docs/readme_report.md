@@ -11,7 +11,7 @@ Part xc7a100tfgg484. Top view, row A at the top, column 1 on the left. 0 error(s
 | 15 | HR | right | 2.5 V | - | 31 |
 | 16 | HR | top | 2.5 V | cam (10) | 38 |
 | 34 | HR | bottom | 1.35 V | ddr3 (22) | 26 |
-| 35 | HR | left | 1.35 V | ddr3 (28) | 20 |
+| 35 | HR | left | 1.35 V | ddr3 (30) | 18 |
 
 ## ddr3 (dram)
 
@@ -59,16 +59,18 @@ Banks 34, 35; left edge, mean depth 2.7 balls (deepest 6).
 | ddr3 addr/cmd | ddr3_addr[13] | G1 | 35 | IO_L5P_T0_AD13P_35 |
 | ddr3 addr/cmd | ddr3_addr[14] | L5 | 35 | IO_L18P_T2_35 |
 | ddr3 addr/cmd | ddr3_addr[15] | G2 | 35 | IO_L8N_T1_AD14N_35 |
-| ddr3 addr/cmd | ddr3_ba[0] | H4 | 35 | IO_L12P_T1_MRCC_35 |
-| ddr3 addr/cmd | ddr3_ba[1] | J5 | 35 | IO_L10P_T1_AD15P_35 |
-| ddr3 addr/cmd | ddr3_ba[2] | G3 | 35 | IO_L11N_T1_SRCC_35 |
-| ddr3 addr/cmd | ddr3_ras_n | F1 | 35 | IO_L5N_T0_AD13N_35 |
-| ddr3 addr/cmd | ddr3_cas_n | K6 | 35 | IO_L17P_T2_35 |
-| ddr3 addr/cmd | ddr3_we_n | H5 | 35 | IO_L10N_T1_AD15N_35 |
-| ddr3 addr/cmd | ddr3_cs_n[0] | G4 | 35 | IO_L12N_T1_MRCC_35 |
-| ddr3 addr/cmd | ddr3_odt[0] | F3 | 35 | IO_L6P_T0_35 |
-| ddr3 addr/cmd | ddr3_cke[0] | J6 | 35 | IO_L17N_T2_35 |
-| ddr3 addr/cmd | ddr3_reset_n | E1 | 35 | IO_L3P_T0_DQS_AD5P_35 |
+| ddr3 addr/cmd | ddr3_ba[0] | J5 | 35 | IO_L10P_T1_AD15P_35 |
+| ddr3 addr/cmd | ddr3_ba[1] | G3 | 35 | IO_L11N_T1_SRCC_35 |
+| ddr3 addr/cmd | ddr3_ba[2] | F1 | 35 | IO_L5N_T0_AD13N_35 |
+| ddr3 addr/cmd | ddr3_ras_n | K6 | 35 | IO_L17P_T2_35 |
+| ddr3 addr/cmd | ddr3_cas_n | H5 | 35 | IO_L10N_T1_AD15N_35 |
+| ddr3 addr/cmd | ddr3_we_n | F3 | 35 | IO_L6P_T0_35 |
+| ddr3 addr/cmd | ddr3_cs_n[0] | J6 | 35 | IO_L17N_T2_35 |
+| ddr3 addr/cmd | ddr3_odt[0] | E1 | 35 | IO_L3P_T0_DQS_AD5P_35 |
+| ddr3 addr/cmd | ddr3_cke[0] | E2 | 35 | IO_L4P_T0_35 |
+| ddr3 addr/cmd | ddr3_reset_n | D1 | 35 | IO_L3N_T0_DQS_AD5N_35 |
+| ddr3 sys_clk in | ddr3_sys_clk_p | H4 | 35 | IO_L12P_T1_MRCC_35 |
+| ddr3 sys_clk in | ddr3_sys_clk_n | G4 | 35 | IO_L12N_T1_MRCC_35 |
 
 ## pcie (gt)
 

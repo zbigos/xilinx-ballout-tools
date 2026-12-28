@@ -21,7 +21,8 @@ def test_examples_plan_clean(path):
 def test_reproduces_the_original_board_plan():
     pinout = plan(spec.load(ROOT / "examples/a7_ddr3.yaml"))
     golden = {r["port"]: r["ball"] for r in csv.DictReader(open(ROOT / "tests/golden_a7_ddr3.csv"))}
-    assert {p: b for p, b in pinout.items() if p.startswith("ddr3_")} == golden
+    # that board came without a system clock for the controller, which the example has since added
+    assert {p: b for p, b in pinout.items() if p.startswith("ddr3_") and "sys_clk" not in p} == golden
 
 
 def test_readme_lists_every_key():

@@ -43,6 +43,7 @@ def check(dram: Dram, board: Board) -> list[Finding]:
         _check_banks(dram, banks, addr_banks, err)
         _check_vrp(dram, banks, board, err)
         _check_clock(dram, banks, board, err)
+        out += _missing_clock(dram, banks, board)
     return out
 
 
@@ -107,3 +108,23 @@ def _check_clock(dram: Dram, banks: set[int], board: Board, err: Report) -> None
         if dram.package.column(p.io_bank) not in columns:
             err("DRAM_SYSCLK_COLUMN", f"{s.port} is in bank {p.io_bank}, outside the interface's I/O column",
                 s.port)
+
+
+def _missing_clock(dram: Dram, banks: set[int], board: Board) -> list[Finding]:
+    """A warning if no clock input of the design can be the controller's system clock."""
+    if dram.clock_signals():
+        return []                # _check_clock judges that one
+    columns = {dram.package.column(b) for b in banks}
+    # the clock of a receiver comes and goes with its sender, so it does not count
+    steady = {b.name for b in board.design.blocks if b.kind in ("gpio", "dram")}
+    clocks = [(s, p) for s, p in board.placed()
+              if s.clock and s.dir == "in" and s.pol != "N" and s.block in steady and p.is_io]
+    if any(dram.package.column(p.io_bank) in columns for _, p in clocks):
+        return []
+    there = [p for b in dram.package.io_banks if dram.package.column(b) in columns for p in dram.package.io_banks[b]]
+    pairs = [f"{p.ball}/{n.ball} (bank {p.bank})" for p in there if p.clock_capable and p.pol == "P"
+             and (n := dram.package.partner(p)) and board.usable(p) and board.usable(n)]
+    elsewhere = "".join(f"; {s.port} is in bank {p.bank}, in another column" for s, p in clocks)
+    return [dram.warning("DRAM_NO_SYSCLK", f"no clock input for the memory controller in the I/O column of banks "
+                         f"{sorted(banks)}{elsewhere}. Set sys_clk: true, or put a clock on one of the free pairs: "
+                         f"{', '.join(pairs) or 'none left'}", *(s.port for s, _ in clocks), board=board)]

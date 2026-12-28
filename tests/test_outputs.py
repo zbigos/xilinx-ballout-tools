@@ -85,8 +85,8 @@ def test_every_differential_pair_is_outlined(tmp_path, monkeypatch):
     from ballout import render
     d = design_from(tmp_path, [RX, dict(name="gt", kind="gt", lanes=1), DDR3])
     pairs = render._pairs(Board.from_pinout(d, plan(d)))
-    # 4 lanes + clock, TX + RX + reference clock, 2 DQS + CK
-    assert len(pairs) == 5 + 3 + 3 and all(d.package.partner(p) == n for p, n, _ in pairs)
+    # 4 lanes + clock, TX + RX + reference clock, 2 DQS + CK + system clock
+    assert len(pairs) == 5 + 3 + 4 and all(d.package.partner(p) == n for p, n, _ in pairs)
     seen = []
     monkeypatch.setattr(render, "draw", lambda *a: seen.append(a[-1]))
     example = str(ROOT / "examples/a7_ddr3.yaml")

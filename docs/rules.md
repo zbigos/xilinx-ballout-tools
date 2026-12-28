@@ -17,7 +17,9 @@ close to a limit.
 | `CLOCK_PIN`, `CLOCK_N_SIDE` | clock inputs need MRCC/SRCC/GC balls; single-ended clocks use the P side (UG472, UG572) |
 | `CONFIG_PIN` | warning: the ball also has a configuration function (UG470, UG570) |
 
-LVDS inputs without internal termination accept any VCCO.
+LVDS inputs without internal termination accept any VCCO, as long as the signal stays within the input range: at most
+VCCO + 0.2 V on Artix-7 (DS181). In a 1.35 V bank an LVDS oscillator can exceed that. AC-couple and bias it, or check its data
+sheet. `ballout` does not check this.
 
 ## dram (UG586 for DDR3, PG150 for DDR4)
 
@@ -34,6 +36,7 @@ LVDS inputs without internal termination accept any VCCO.
 | `DRAM_BANK_TYPE` | DDR4 needs HP banks |
 | `DRAM_VRP_USED` | the DCI reference ball stays free |
 | `DRAM_SYSCLK_COLUMN` | system clock in the interface's I/O column |
+| `DRAM_NO_SYSCLK` | warning: no `sys_clk`, and no clock input of a `gpio` block or another `dram` in that column. Lists the free pairs. The clock of an `ioserdes` receiver does not count, because it stops with its sender |
 
 ## gt (UG482, UG476, UG576, UG578)
 
